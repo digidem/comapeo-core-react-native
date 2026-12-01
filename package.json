@@ -95,19 +95,19 @@
     "@eslint/compat": "2.1.1",
     "@eslint/js": "9.39.5",
     "@sentry/react-native": "^8.13.0",
-    "@types/node": "24.19.2",
-    "@types/react": "19.3.0",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
     "babel-preset-expo": "^56.0.15",
     "eslint": "9.39.4",
     "execa": "9.6.1",
     "expo": "^56.0.12",
     "expo-module-scripts": "56.0.3",
-    "globals": "17.13.0",
-    "prettier": "3.9.10",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
     "react": "19.3.1",
     "react-native": "0.85.3",
     "type-fest": "5.10.0",
-    "typescript-eslint": "8.72.1"
+    "typescript-eslint": "8.74.0"
   },
   "peerDependencies": {
     "@sentry/react-native": "^8.13.0",
@@ -116,7 +116,7 @@
     "react-native": "*"
   },
   "dependencies": {
-    "@comapeo/ipc": "11.0.0"
+    "@comapeo/ipc": "11.0.1"
   },
   "allowScripts": {
     "@sentry/cli": false,
