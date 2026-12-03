@@ -18,11 +18,6 @@ permissions:
 
 env:
   NODEJS_MOBILE_VERSION: v24.19.0-2
-  # NDK the generated example app builds against. Sourced from React Native's
-  # node_modules/react-native/gradle/libs.versions.toml (Expo's default); keep
-  # in sync on RN bumps. We install it explicitly (with retry) so Gradle never
-  # auto-downloads it mid-build, where a corrupt sdkmanager zip would fail hard.
-  NDK_VERSION: 27.1.12297006
 
 jobs:
   # Defer the slow instrumented suite to the merge queue: skip it on a plain PR
@@ -135,9 +130,28 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
+      # Single source of truth: the NDK version is the ndkVersion pinned in
+      # android/build.gradle — the version AGP actually uses (it logs
+      # "android.ndkVersion from module build.gradle"). React Native's
+      # libs.versions.toml default is irrelevant here: the generated example
+      # app does not compile native code. Resolving it from the pin means the
+      # cache/retry steps below always cover the NDK the build needs, and we
+      # install it explicitly (with retry) so Gradle never auto-downloads it
+      # mid-build, where a corrupt sdkmanager zip would fail hard.
+      - name: Resolve NDK version
+        id: ndk
+        run: |
+          version=$(sed -n "s/.*ndkVersion '\([^']*\)'.*/\1/p" android/build.gradle)
+          if [ -z "$version" ]; then
+            echo "::error::Could not find ndkVersion in android/build.gradle"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - name: Clean up unused SDK components
         run: |
-          # Remove pre-installed NDKs (~1-2GB each) — Gradle auto-installs what it needs
+          # Remove pre-installed NDKs (~1-2GB each) to free disk space; the
+          # NDK pinned below is restored from cache or installed by the retry step
           rm -rf "$ANDROID_HOME/ndk"
           # Remove unused platform versions
           for dir in "$ANDROID_HOME/platforms"/*/; do
@@ -160,11 +174,16 @@ jobs:
         with:
           # ANDROID_HOME on GitHub-hosted ubuntu runners; the install step below
           # uses $ANDROID_HOME directly, which resolves to the same location.
-          path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
-          key: android-ndk-${{ env.NDK_VERSION }}
+          path: /usr/local/lib/android/sdk/ndk/${{ steps.ndk.outputs.version }}
+          key: android-ndk-${{ steps.ndk.outputs.version }}
+          # Cache even if a later step fails, so a good NDK install survives
+          # the run and the next run skips the download entirely.
+          save-always: true
 
       - name: Install Android NDK (retry on corrupt download)
         if: steps.cache-ndk.outputs.cache-hit != 'true'
+        env:
+          NDK_VERSION: ${{ steps.ndk.outputs.version }}
         run: |
           for attempt in 1 2 3; do
             if yes | sdkmanager "ndk;${NDK_VERSION}"; then
