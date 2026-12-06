@@ -130,11 +130,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      # NDKs are the bulk of the pre-installed SDK (several GB). Platforms are
-      # left alone: they are small, and any list of which to keep goes stale on
-      # the next Expo/RN compileSdk bump, making Gradle re-download the one the
-      # build needs. The build step installs whatever is missing itself, with a
-      # retry (scripts/gradlew-retry-sdk-install.sh).
+      # Frees several GB; Gradle downloads the NDK the build needs.
       - name: Remove pre-installed NDKs
         run: |
           rm -rf "$ANDROID_HOME/ndk"
@@ -209,9 +205,6 @@ jobs:
             # identifiable
             cd apps/integration/android && ./gradlew :comapeo-core-react-native:connectedDebugAndroidTest :app:connectedDebugAndroidTest --no-daemon -i -PreactNativeArchitectures=x86_64
 
-      # Disk usage at the end of the job (build outputs, Gradle caches, AVD),
-      # so any future change to the cleanup above can be based on measured
-      # headroom rather than guesswork.
       - name: Disk usage at end of job
         if: always()
         run: df -h /

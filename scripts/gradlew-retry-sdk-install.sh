@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Runs ./gradlew with the given arguments, retrying only when the Android
-# Gradle Plugin fails to download an SDK component mid-build (a corrupt zip
-# surfaces as InstallFailedException; AGP has no retry of its own). Any other
-# failure exits straight away with Gradle's status.
+# Runs ./gradlew "$@", retrying only when Gradle fails to download an Android
+# SDK component (InstallFailedException, usually a corrupt archive).
 set -uo pipefail
 
 log="$(mktemp)"
@@ -13,7 +11,7 @@ for attempt in 1 2 3; do
     exit "$status"
   fi
   echo "::warning::Gradle SDK component install failed (attempt ${attempt}/3)"
-  # Drop the half-downloaded archive so the next attempt starts clean.
+  # Discard the partial download.
   rm -rf "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/nonexistent}}/.temp"
 done
 exit "$status"

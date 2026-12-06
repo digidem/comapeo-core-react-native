@@ -61,16 +61,11 @@ if (useManagedAndroidSdkVersions) {
             rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
         }
     }
-    // Build the JNI bridge with the app's NDK (React Native sets
-    // rootProject.ext.ndkVersion) instead of pinning our own. A separate pin
-    // makes every app build download a second NDK, and our code links against
-    // the app's libc++_shared.so at runtime anyway (we exclude ours in
-    // packagingOptions), so compiling against the same NDK keeps the headers
-    // and runtime in step. The fallback matches React Native 0.85's default.
+    // Use the app's NDK so a build needs only one, and so our code is
+    // compiled against the same libc++ the app ships.
     def comapeoNdkVersion = safeExtGet("ndkVersion", "27.1.12297006").toString()
-    // r27 is the floor: -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES (16 KB page
-    // alignment, see externalNativeBuild below) does not exist before r27
-    // and would be silently ignored.
+    // -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES (16 KB pages) needs NDK r27+;
+    // older NDKs silently ignore it.
     def comapeoNdkMajor = comapeoNdkVersion.tokenize('.')[0].toInteger()
     if (comapeoNdkMajor < 27) {
         throw new GradleException(
