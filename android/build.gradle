@@ -61,20 +61,11 @@ if (useManagedAndroidSdkVersions) {
             rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback
         }
     }
-    // Use the app's NDK so a build needs only one, and so our code is
-    // compiled against the same libc++ the app ships.
-    def comapeoNdkVersion = safeExtGet("ndkVersion", "27.1.12297006").toString()
-    // -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES (16 KB pages) needs NDK r27+;
-    // older NDKs silently ignore it.
-    def comapeoNdkMajor = comapeoNdkVersion.tokenize('.')[0].toInteger()
-    if (comapeoNdkMajor < 27) {
-        throw new GradleException(
-            "@comapeo/core-react-native requires Android NDK r27 or newer, " +
-            "but the project's ndkVersion is ${comapeoNdkVersion}.")
-    }
     project.android {
         compileSdkVersion safeExtGet("compileSdkVersion", 36)
-        ndkVersion comapeoNdkVersion
+        // Use the app's NDK so a build needs only one, and so our code is
+        // compiled against the same libc++ the app ships.
+        ndkVersion safeExtGet("ndkVersion", "27.1.12297006")
         defaultConfig {
             minSdkVersion safeExtGet("minSdkVersion", 24)
             targetSdkVersion safeExtGet("targetSdkVersion", 36)
