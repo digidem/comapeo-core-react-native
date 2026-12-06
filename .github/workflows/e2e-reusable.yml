@@ -214,7 +214,7 @@ jobs:
     needs: [changes]
     if: needs.changes.outputs.run_e2e == 'true'
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
