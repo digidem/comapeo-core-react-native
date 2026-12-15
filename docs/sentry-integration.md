@@ -20,10 +20,14 @@ Companion docs:
   [`comapeo-core PR #1051`](https://github.com/digidem/comapeo-core/pull/1051).
 
 > **Mandatory peer dep.** `@sentry/react-native` is a **non-optional peer
-> dependency** of this module. On iOS, `Sentry` is a hard CocoaPods
-> dep of the module's podspec **and** Sentry-Cocoa is a hard SPM dep of
-> `ios/Package.swift`, pinned to the same version in both places (enforced by
-> `scripts/check-sentry-cocoa-pin.mjs`). The **runtime** gating still applies:
+> dependency** of this module. On iOS the podspec depends on `RNSentry` and
+> compiles against the `Sentry.xcframework` it downloads, so it follows whatever
+> sentry-cocoa `@sentry/react-native` ships. Apps need `@sentry/react-native`
+> 8.29.0 or later: older releases name the xcframework search paths
+> differently, and `pod install` stops with an error. `ios/Package.swift` pins
+> sentry-cocoa 9.30.0, the version 8.29.0 ships, so `swift test` covers the
+> oldest supported version; `scripts/check-sentry-cocoa-pin.mjs` checks that
+> the peer range and the pin stay in step. The **runtime** gating still applies:
 > when the Expo plugin is registered without a `sentry` argument, no DSN is
 > baked into the native config and `initSentry()` returns early — Sentry is
 > installed but inert.
@@ -776,8 +780,8 @@ queue.
   (transactions, sessions, check-ins, profiles, multi-item event
   payloads). Native hands the bytes to its hybrid envelope-capture
   entrypoint — `InternalSentrySdk.captureEnvelope(bytes, false)` on
-  Android, `PrivateSentrySDKOnly.envelope(with:)` + `captureEnvelope:` on
-  iOS. Native scope is _not_ merged on this path — that's fine because the
+  Android, `SentrySDK.internal.envelope.deserialize(from:)` +
+  `.capture(_:)` on iOS. Native scope is _not_ merged on this path — that's fine because the
   relevant transactions are opened natively and the Node-side spans
   inherit the parent's context via `continueTrace`.
 
@@ -804,9 +808,10 @@ Symmetric envelope-only across both platforms is simpler.
 in sentry-cocoa — Sentry's "hybrid-SDK-only, may rename in future minors"
 tag. The same selector is used internally by
 `SentryFileManager.readAppHangEvent` on every cocoa release, so it's
-exercised continuously. The version is pinned by `@sentry/react-native`'s
-podspec (`Sentry '9.15.0'` for RN 8.13.0); re-validate when
-bumping. Fallback if Sentry yanks the symbol: vendor
+exercised continuously. The module is not pinned to a sentry-cocoa version:
+it compiles against whatever `@sentry/react-native` downloads (9.30.0 at our
+8.29.0 floor), so re-validate these symbols when the app bumps
+`@sentry/react-native`. Fallback if Sentry yanks the symbol: vendor
 `Sources/Swift/Protocol/Codable/` (~700 LOC, self-contained) into the iOS
 sources.
 
