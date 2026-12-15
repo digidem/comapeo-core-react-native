@@ -5,11 +5,11 @@ let package = Package(
     name: "ComapeoCore",
     platforms: [.macOS(.v13), .iOS(.v16)],
     dependencies: [
-        // What @sentry/react-native 8.18.0, our floor, ships; so `swift test`
+        // What @sentry/react-native 8.29.0, our floor, ships; so `swift test`
         // proves the oldest supported sentry-cocoa still compiles.
         .package(
             url: "https://github.com/getsentry/sentry-cocoa",
-            exact: "9.19.1"
+            exact: "9.30.0"
         ),
     ],
     targets: [

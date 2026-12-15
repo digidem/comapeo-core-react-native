@@ -15,9 +15,10 @@ rn_sentry = Pod::Specification.from_file(File.join(File.dirname(rn_sentry_pkg.st
 sentry_search_paths = (rn_sentry.attributes_hash['user_target_xcconfig'] || {}).select do |key, _|
   key.start_with?('SENTRY_FRAMEWORK_SEARCH_PATHS', 'SENTRY_MACOS_SLICE') || key == 'FRAMEWORK_SEARCH_PATHS'
 end
+# RNSentry 8.18–8.28 set FRAMEWORK_SEARCH_PATHS[sdk=…] directly; SENTRY_FRAMEWORK_SEARCH_PATHS arrived in 8.29.0.
 unless sentry_search_paths.keys.any? { |key| key.start_with?('SENTRY_FRAMEWORK_SEARCH_PATHS') }
   raise "[ComapeoCore] RNSentry #{rn_sentry.version} sets no Sentry.xcframework search paths; " \
-        'ComapeoCore needs @sentry/react-native >= 8.18.0 with SENTRY_USE_XCFRAMEWORK unset'
+        'ComapeoCore needs @sentry/react-native >= 8.29.0 with SENTRY_USE_XCFRAMEWORK unset'
 end
 
 Pod::Spec.new do |s|

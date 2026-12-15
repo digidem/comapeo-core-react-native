@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Repo-local guard (npm skips `prepare` for registry installs): fails when the
-// sentry-cocoa that the dev `@sentry/react-native` ships is older than the
-// `ios/Package.swift` pin, so `swift test` never claims a floor we don't meet.
+// Repo-local guard (npm skips `prepare` for registry installs). Fails when the
+// peer range admits an @sentry/react-native whose podspec ComapeoCore.podspec
+// can't read, or when the installed one ships a sentry-cocoa older than the
+// `ios/Package.swift` pin.
 
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -28,6 +29,21 @@ function compareVersions(a, b) {
     if (d !== 0) return Math.sign(d);
   }
   return 0;
+}
+
+// First release whose RNSentry.podspec sets SENTRY_FRAMEWORK_SEARCH_PATHS.
+const MIN_RN_SENTRY = "8.29.0";
+
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const peerRange = pkg.peerDependencies?.["@sentry/react-native"] ?? "";
+const peerFloor = peerRange.match(/^[\^~>=]*\s*(\d+\.\d+\.\d+)$/)?.[1];
+if (!peerFloor || compareVersions(peerFloor, MIN_RN_SENTRY) < 0) {
+  console.error(
+    `check-sentry-cocoa-pin: peer range "${peerRange}" for @sentry/react-native ` +
+      `must start at ${MIN_RN_SENTRY} or later; ios/ComapeoCore.podspec ` +
+      `can't find Sentry.xcframework in older releases.`
+  );
+  process.exit(1);
 }
 
 const spmManifest = join(root, "ios", "Package.swift");
