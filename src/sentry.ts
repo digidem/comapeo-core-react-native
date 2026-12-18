@@ -86,19 +86,24 @@ export const sentryConfig: SentryInitConfig = readSentryConfig();
 
 // ── Host extension API ──────────────────────────────────────────
 
-/**
- * Sentry event / breadcrumb shape narrowed to the fields the host
- * `beforeSend` / `beforeBreadcrumb` hooks may inspect or mutate.
- * Loosely typed so consumers aren't forced to depend on
- * `@sentry/react-native`'s exact runtime types.
- */
-type AnyEvent = Record<string, unknown>;
-type AnyHint = Record<string, unknown> | undefined;
-type BeforeSendHook = (event: AnyEvent, hint?: AnyHint) => AnyEvent | null;
+type SentryOptions = Sentry.ReactNativeOptions;
+type EventHint = Parameters<NonNullable<SentryOptions["beforeSend"]>>[1];
+type BreadcrumbHint = Parameters<
+  NonNullable<SentryOptions["beforeBreadcrumb"]>
+>[1];
+type IntegrationsHook = Extract<
+  SentryOptions["integrations"],
+  (...args: never[]) => unknown
+>;
+// Synchronous, unlike Sentry's own `beforeSend`, so the scrubber chain stays sync.
+type BeforeSendHook = (
+  event: Sentry.ErrorEvent,
+  hint: EventHint,
+) => Sentry.ErrorEvent | null;
 type BeforeBreadcrumbHook = (
-  breadcrumb: AnyEvent,
-  hint?: AnyHint,
-) => AnyEvent | null;
+  breadcrumb: Sentry.Breadcrumb,
+  hint?: BreadcrumbHint,
+) => Sentry.Breadcrumb | null;
 
 /**
  * Allowlisted extensions the host can pass to [initSentry]. Locked
@@ -112,7 +117,7 @@ export interface InitSentryOptions {
    * and returns the final list — append, replace, or filter as
    * needed. Common case: add `Sentry.reactNavigationIntegration`.
    */
-  integrations?: (defaults: unknown[]) => unknown[];
+  integrations?: IntegrationsHook;
   /**
    * Runs AFTER this module's PII scrubber. If the scrubber drops
    * the event, this hook never sees it. Return `null` to drop.
@@ -390,16 +395,15 @@ export function initSentry(options: InitSentryOptions = {}): void {
     sendDefaultPii: false,
     // Plugin-controlled. Off by default; opt in via plugin config.
     enableLogs: sentryConfig.enableLogs ?? false,
-    integrations: (defaults: unknown[]) =>
+    integrations: (defaults) =>
       options.integrations ? options.integrations(defaults) : defaults,
-    beforeSend: chainedBeforeSend as never,
-    beforeBreadcrumb: chainedBeforeBreadcrumb as never,
+    beforeSend: chainedBeforeSend,
+    beforeBreadcrumb: chainedBeforeBreadcrumb,
     // Structured logs (`Sentry.logger.*`) bypass beforeSend/beforeBreadcrumb,
     // so scrub them on their own hook — our state/message-error logs and any
     // host logs.
-    beforeSendLog: (log: { message?: unknown; attributes?: unknown }) =>
-      scrubLog(log),
-  } as never);
+    beforeSendLog: (log) => scrubLog(log),
+  });
 
   markSentryOwned();
   sentryReady = true;
@@ -437,13 +441,16 @@ export function initSentry(options: InitSentryOptions = {}): void {
 }
 
 /** Tags a captured RPC timeout error with the call that timed out. */
-function tagRpcTimeout(event: AnyEvent, hint: AnyHint): AnyEvent {
-  const error: unknown = hint?.originalException;
+function tagRpcTimeout(
+  event: Sentry.ErrorEvent,
+  hint: EventHint,
+): Sentry.ErrorEvent {
+  const error = hint.originalException;
   if (typeof error !== "object" || error === null) return event;
   const details = rpcTimeoutDetails.get(error);
   if (!details) return event;
   event.tags = {
-    ...(event.tags as Record<string, unknown> | undefined),
+    ...event.tags,
     [SentryTags.rpcMethod]: details.method,
     [SentryTags.rpcBackendState]: details.backendState,
     [SentryTags.rpcBackendStateChanged]: String(details.backendStateChanged),
@@ -451,10 +458,10 @@ function tagRpcTimeout(event: AnyEvent, hint: AnyHint): AnyEvent {
   return event;
 }
 
-function chainHook<T extends AnyEvent>(
-  ours: (x: T, hint?: AnyHint) => T | null,
-  theirs?: (x: T, hint?: AnyHint) => T | null,
-): (x: T, hint?: AnyHint) => T | null {
+function chainHook<T, H>(
+  ours: (x: T, hint: H) => T | null,
+  theirs?: (x: T, hint: H) => T | null,
+): (x: T, hint: H) => T | null {
   if (!theirs) return ours;
   return (x, hint) => {
     const scrubbed = ours(x, hint);

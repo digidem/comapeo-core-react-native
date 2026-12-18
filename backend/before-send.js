@@ -95,6 +95,32 @@ function scrubValue(value) {
   return scrubValueInner(value, new WeakSet(), 0);
 }
 
+// An Error's name/message/stack aren't enumerable and a Date has no own fields,
+// so walking their entries would yield `{}`.
+/**
+ * @param {object} value
+ * @returns {unknown}
+ */
+function toPlain(value) {
+  if (value instanceof Error) {
+    return {
+      ...value,
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    };
+  }
+  if (value instanceof URL) return scrubUrlToHost(value.href);
+  if ("toJSON" in value && typeof value.toJSON === "function") {
+    try {
+      return value.toJSON();
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 /**
  * @param {unknown} value
  * @param {WeakSet<object>} seen
@@ -109,13 +135,18 @@ function scrubValueInner(value, seen, depth) {
   if (seen.has(value)) return "[Circular]";
   if (depth >= MAX_SCRUB_DEPTH) return "[Truncated]";
   seen.add(value);
+  const plain = toPlain(value);
   let out;
-  if (Array.isArray(value)) {
-    out = value.map((v) => scrubValueInner(v, seen, depth + 1));
+  if (typeof plain === "string") {
+    out = scrubString(plain);
+  } else if (plain === null || typeof plain !== "object") {
+    out = plain;
+  } else if (Array.isArray(plain)) {
+    out = plain.map((v) => scrubValueInner(v, seen, depth + 1));
   } else {
     /** @type {Record<string, unknown>} */
     const record = {};
-    for (const [k, v] of Object.entries(value)) {
+    for (const [k, v] of Object.entries(plain)) {
       record[k] = SENSITIVE_KEY_PATTERN.test(k)
         ? REDACTED
         : scrubValueInner(v, seen, depth + 1);
