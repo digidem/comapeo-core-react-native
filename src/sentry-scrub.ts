@@ -142,6 +142,27 @@ function scrubField<T extends PlainData>(value: T): T {
   return scrubValue(value) as T;
 }
 
+// An Error's fields aren't enumerable and a Date has none, so walking their
+// entries would yield `{}`. Sentry's own normalisation makes the same conversions.
+function toPlain(value: object): unknown {
+  if (value instanceof Error) {
+    return {
+      ...value,
+      name: value.name,
+      message: value.message,
+      stack: value.stack,
+    };
+  }
+  if ("toJSON" in value && typeof value.toJSON === "function") {
+    try {
+      return value.toJSON();
+    } catch {
+      return value;
+    }
+  }
+  return value;
+}
+
 function scrubValueInner(
   value: Json,
   seen: WeakSet<object>,
@@ -154,12 +175,17 @@ function scrubValueInner(
   if (seen.has(value)) return "[Circular]";
   if (depth >= MAX_SCRUB_DEPTH) return "[Truncated]";
   seen.add(value);
+  const plain = toPlain(value);
   let out: Json;
-  if (Array.isArray(value)) {
-    out = value.map((v) => scrubValueInner(v, seen, depth + 1));
+  if (typeof plain === "string") {
+    out = scrubString(plain);
+  } else if (plain === null || typeof plain !== "object") {
+    out = plain;
+  } else if (Array.isArray(plain)) {
+    out = plain.map((v) => scrubValueInner(v, seen, depth + 1));
   } else {
     const record: Record<string, Json> = {};
-    for (const [k, v] of Object.entries(value as Record<string, Json>)) {
+    for (const [k, v] of Object.entries(plain)) {
       record[k] = SENSITIVE_KEY_PATTERN.test(k)
         ? REDACTED
         : scrubValueInner(v, seen, depth + 1);

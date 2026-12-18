@@ -123,6 +123,23 @@ test("scrubBreadcrumb does not stack-overflow on circular data", () => {
   assert.equal(crumb.data.self, "[Circular]");
 });
 
+test("scrubBreadcrumb keeps Date and Error values, scrubbed", () => {
+  const error = Object.assign(new Error("failed at latitude: -12.34"), {
+    code: "E_BOOM",
+  });
+  const crumb = {
+    category: "custom",
+    data: { when: new Date("2026-01-02T03:04:05.000Z"), error },
+  };
+  scrubBreadcrumb(crumb);
+  assert.equal(crumb.data.when, "2026-01-02T03:04:05.000Z");
+  assert.equal(crumb.data.error.name, "Error");
+  assert.equal(crumb.data.error.code, "E_BOOM");
+  assert.match(crumb.data.error.message, /failed at/);
+  assert.doesNotMatch(crumb.data.error.message, /12\.34/);
+  assert.doesNotMatch(crumb.data.error.stack, /12\.34/);
+});
+
 test("scrubLog scrubs the message and attributes of a structured log", () => {
   const log = {
     message: "rootKey=supersecretvalue",
