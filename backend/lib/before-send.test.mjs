@@ -129,9 +129,14 @@ test("scrubBreadcrumb keeps Date and Error values, scrubbed", () => {
   });
   const crumb = {
     category: "custom",
-    data: { when: new Date("2026-01-02T03:04:05.000Z"), error },
+    data: {
+      when: new Date("2026-01-02T03:04:05.000Z"),
+      error,
+      link: new URL("https://tiles.example.com/v1/12/34?key=abc"),
+    },
   };
   scrubBreadcrumb(crumb);
+  assert.equal(crumb.data.link, "https://tiles.example.com");
   assert.equal(crumb.data.when, "2026-01-02T03:04:05.000Z");
   assert.equal(crumb.data.error.name, "Error");
   assert.equal(crumb.data.error.code, "E_BOOM");

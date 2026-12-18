@@ -34,8 +34,11 @@
  *     → "https://cloud.comapeo.app". We lose the path detail but keep
  *     "all requests to host X are failing" diagnosability.
  */
-import type { Breadcrumb, Event } from "@sentry/react-native";
-
+import type {
+  Breadcrumb,
+  Event,
+  ReactNativeOptions,
+} from "@sentry/react-native";
 
 const REDACTED = "[redacted]";
 
@@ -123,8 +126,6 @@ export function scrubUrlToHost(url: string): string {
   }
 }
 
-type Json = unknown;
-
 /** Max nesting depth walked before we stop (backstop against deep/hostile data). */
 const MAX_SCRUB_DEPTH = 20;
 
@@ -132,18 +133,19 @@ function scrubValue(value: unknown): unknown {
   return scrubValueInner(value, new WeakSet(), 0);
 }
 
+type Log = Parameters<NonNullable<ReactNativeOptions["beforeSendLog"]>>[0];
 type PlainData = string | unknown[] | { [key: string]: unknown };
 
 /**
- * `scrubValue` for a field Sentry types as plain data. The cast holds only
- * loosely: a redacted or truncated value becomes a string whatever it was.
+ * `scrubValue` for a field Sentry types as plain data. Nested values may
+ * change type (redacted, truncated, converted by `toJSON`); the cast ignores that.
  */
 function scrubField<T extends PlainData>(value: T): T {
   return scrubValue(value) as T;
 }
 
-// An Error's fields aren't enumerable and a Date has none, so walking their
-// entries would yield `{}`. Sentry's own normalisation makes the same conversions.
+// An Error's name/message/stack aren't enumerable and a Date has no own fields,
+// so walking their entries would yield `{}`.
 function toPlain(value: object): unknown {
   if (value instanceof Error) {
     return {
@@ -153,6 +155,7 @@ function toPlain(value: object): unknown {
       stack: value.stack,
     };
   }
+  if (value instanceof URL) return scrubUrlToHost(value.href);
   if ("toJSON" in value && typeof value.toJSON === "function") {
     try {
       return value.toJSON();
@@ -164,10 +167,10 @@ function toPlain(value: object): unknown {
 }
 
 function scrubValueInner(
-  value: Json,
+  value: unknown,
   seen: WeakSet<object>,
   depth: number,
-): Json {
+): unknown {
   if (typeof value === "string") return scrubString(value);
   if (value === null || typeof value !== "object") return value;
   // Breadcrumb data is scrubbed at add-time, before Sentry normalises cycles,
@@ -176,7 +179,7 @@ function scrubValueInner(
   if (depth >= MAX_SCRUB_DEPTH) return "[Truncated]";
   seen.add(value);
   const plain = toPlain(value);
-  let out: Json;
+  let out: unknown;
   if (typeof plain === "string") {
     out = scrubString(plain);
   } else if (plain === null || typeof plain !== "object") {
@@ -184,7 +187,7 @@ function scrubValueInner(
   } else if (Array.isArray(plain)) {
     out = plain.map((v) => scrubValueInner(v, seen, depth + 1));
   } else {
-    const record: Record<string, Json> = {};
+    const record: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(plain)) {
       record[k] = SENSITIVE_KEY_PATTERN.test(k)
         ? REDACTED
@@ -286,14 +289,12 @@ export function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
  * `beforeSendLog` so logs get the same net as events/breadcrumbs.
  * Mutates and returns the log.
  */
-export function scrubLog<T extends { message?: unknown; attributes?: unknown }>(
-  log: T,
-): T {
+export function scrubLog(log: Log): Log {
   if (typeof log.message === "string") {
     log.message = scrubString(log.message);
   }
   if (log.attributes && typeof log.attributes === "object") {
-    log.attributes = scrubValue(log.attributes);
+    log.attributes = scrubField(log.attributes);
   }
   return log;
 }

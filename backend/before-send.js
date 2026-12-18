@@ -95,8 +95,8 @@ function scrubValue(value) {
   return scrubValueInner(value, new WeakSet(), 0);
 }
 
-// An Error's fields aren't enumerable and a Date has none, so walking their
-// entries would yield `{}`. Sentry's own normalisation makes the same conversions.
+// An Error's name/message/stack aren't enumerable and a Date has no own fields,
+// so walking their entries would yield `{}`.
 /**
  * @param {object} value
  * @returns {unknown}
@@ -110,6 +110,7 @@ function toPlain(value) {
       stack: value.stack,
     };
   }
+  if (value instanceof URL) return scrubUrlToHost(value.href);
   if ("toJSON" in value && typeof value.toJSON === "function") {
     try {
       return value.toJSON();

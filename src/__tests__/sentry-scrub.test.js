@@ -117,9 +117,14 @@ describe("scrubBreadcrumb", () => {
     });
     const crumb = {
       category: "custom",
-      data: { when: new Date("2026-01-02T03:04:05.000Z"), error },
+      data: {
+        when: new Date("2026-01-02T03:04:05.000Z"),
+        error,
+        link: new URL("https://tiles.example.com/v1/12/34?key=abc"),
+      },
     };
     scrubBreadcrumb(crumb);
+    expect(crumb.data.link).toBe("https://tiles.example.com");
     expect(crumb.data.when).toBe("2026-01-02T03:04:05.000Z");
     expect(crumb.data.error.name).toBe("Error");
     expect(crumb.data.error.code).toBe("E_BOOM");
