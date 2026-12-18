@@ -34,6 +34,8 @@
  *     → "https://cloud.comapeo.app". We lose the path detail but keep
  *     "all requests to host X are failing" diagnosability.
  */
+import type { Breadcrumb, Event } from "@sentry/react-native";
+
 
 const REDACTED = "[redacted]";
 
@@ -126,8 +128,18 @@ type Json = unknown;
 /** Max nesting depth walked before we stop (backstop against deep/hostile data). */
 const MAX_SCRUB_DEPTH = 20;
 
-function scrubValue(value: Json): Json {
+function scrubValue(value: unknown): unknown {
   return scrubValueInner(value, new WeakSet(), 0);
+}
+
+type PlainData = string | unknown[] | { [key: string]: unknown };
+
+/**
+ * `scrubValue` for a field Sentry types as plain data. The cast holds only
+ * loosely: a redacted or truncated value becomes a string whatever it was.
+ */
+function scrubField<T extends PlainData>(value: T): T {
+  return scrubValue(value) as T;
 }
 
 function scrubValueInner(
@@ -158,8 +170,6 @@ function scrubValueInner(
   return out;
 }
 
-type AnyRecord = Record<string, unknown>;
-
 /**
  * Walk every text field of a Sentry event and scrub it:
  * message, exception values, extra, contexts, request, breadcrumb
@@ -167,56 +177,51 @@ type AnyRecord = Record<string, unknown>;
  * request URLs reduce to host-only. Mutates and returns the
  * event.
  */
-export function scrubEvent(event: AnyRecord): AnyRecord {
+export function scrubEvent<T extends Event>(event: T): T {
   if (typeof event.message === "string") {
     event.message = scrubString(event.message);
   }
 
-  const exception = event.exception as
-    | { values?: AnyRecord[] }
-    | undefined;
-  if (exception?.values) {
-    for (const ex of exception.values) {
+  if (event.exception?.values) {
+    for (const ex of event.exception.values) {
       if (typeof ex.value === "string") ex.value = scrubString(ex.value);
       if (typeof ex.type === "string") ex.type = scrubString(ex.type);
     }
   }
 
   if (event.extra && typeof event.extra === "object") {
-    event.extra = scrubValue(event.extra) as AnyRecord;
+    event.extra = scrubField(event.extra);
   }
   if (event.contexts && typeof event.contexts === "object") {
-    event.contexts = scrubValue(event.contexts) as AnyRecord;
+    event.contexts = scrubField(event.contexts);
   }
 
   if (event.request && typeof event.request === "object") {
-    const req = event.request as AnyRecord;
+    const req = event.request;
     if (typeof req.url === "string") req.url = scrubUrlToHost(req.url);
-    if (req.query_string != null) req.query_string = scrubValue(req.query_string);
+    if (req.query_string != null) req.query_string = scrubField(req.query_string);
     if (req.headers && typeof req.headers === "object") {
-      req.headers = scrubValue(req.headers);
+      req.headers = scrubField(req.headers);
     }
     if (req.cookies && typeof req.cookies === "object") {
-      req.cookies = scrubValue(req.cookies);
+      req.cookies = scrubField(req.cookies);
     }
     if (req.data != null) req.data = scrubValue(req.data);
   }
 
-  const breadcrumbs = event.breadcrumbs as AnyRecord[] | undefined;
-  if (Array.isArray(breadcrumbs)) {
-    for (const crumb of breadcrumbs) {
+  if (Array.isArray(event.breadcrumbs)) {
+    for (const crumb of event.breadcrumbs) {
       scrubBreadcrumb(crumb);
     }
   }
 
-  const spans = event.spans as AnyRecord[] | undefined;
-  if (Array.isArray(spans)) {
-    for (const span of spans) {
+  if (Array.isArray(event.spans)) {
+    for (const span of event.spans) {
       if (typeof span.description === "string") {
         span.description = scrubString(span.description);
       }
       if (span.data && typeof span.data === "object") {
-        span.data = scrubValue(span.data) as AnyRecord;
+        span.data = scrubField(span.data);
       }
     }
   }
@@ -230,22 +235,21 @@ export function scrubEvent(event: AnyRecord): AnyRecord {
  * breadcrumb, or `null` to drop — we never drop here, the host's chain
  * may.
  */
-export function scrubBreadcrumb(crumb: AnyRecord): AnyRecord {
+export function scrubBreadcrumb(crumb: Breadcrumb): Breadcrumb {
   if (
     (crumb.category === "http" || crumb.category === "xhr" || crumb.category === "fetch") &&
     crumb.data &&
     typeof crumb.data === "object"
   ) {
-    const data = crumb.data as AnyRecord;
-    if (typeof data.url === "string") {
-      data.url = scrubUrlToHost(data.url);
+    if (typeof crumb.data.url === "string") {
+      crumb.data.url = scrubUrlToHost(crumb.data.url);
     }
   }
   if (typeof crumb.message === "string") {
     crumb.message = scrubString(crumb.message);
   }
   if (crumb.data && typeof crumb.data === "object") {
-    crumb.data = scrubValue(crumb.data) as AnyRecord;
+    crumb.data = scrubField(crumb.data);
   }
   return crumb;
 }
