@@ -14,6 +14,9 @@ export const SentryTags = {
   state: "comapeo.state",
   source: "source",
   timeout: "timeout",
+  rpcMethod: "comapeo.rpc.method",
+  rpcBackendState: "comapeo.rpc.backend_state",
+  rpcBackendStateChanged: "comapeo.rpc.backend_state_changed",
 
   procMain: "main",
   procFgs: "fgs",
