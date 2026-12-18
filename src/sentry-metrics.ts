@@ -8,7 +8,8 @@
  *     duration metrics (Application Metrics bills by volume, not
  *     cardinality, so one metric with all the attributes you'd slice by
  *     beats a primary + `.by_device` split — group-by slices at query
- *     time). `method` stays usage-gated for privacy, not cardinality;
+ *     time). `method` stays usage-gated for privacy, not cardinality
+ *     (client timeouts carry it regardless);
  *   - no-op entirely when Sentry is off;
  *   - run a defensive `beforeSendMetric` filter that drops any emission
  *     carrying a forbidden attribute.
@@ -119,18 +120,18 @@ function gauge(
 
 /**
  * Classify an RPC *failure* into the bounded `status` tag (`error` /
- * `timeout`) — a timeout is distinguished by name so the dashboard can
- * separate "slow path" from "failed path". Only call this on the reject
- * path; the success path records `"ok"` directly. A falsy rejection
- * reason still counts as a failure (never `ok`).
+ * `timeout`). `timeout` means the client gave up waiting (rpc-reflector's
+ * `RPC_TIMEOUT`); a timeout error the backend answered with is an `error`.
+ * Only call this on the reject path; the success path records `"ok"`
+ * directly. A falsy rejection reason still counts as a failure (never `ok`).
  */
 export function rpcStatusFor(error: unknown): string {
-  const name =
-    error instanceof Error
-      ? error.name
-      : String((error as { name?: string })?.name);
-  if (/timeout/i.test(name)) return "timeout";
-  return "error";
+  const isRpcTimeout =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "RPC_TIMEOUT";
+  return isRpcTimeout ? "timeout" : "error";
 }
 
 /**
@@ -139,15 +140,18 @@ export function rpcStatusFor(error: unknown): string {
  * tier is on. Sentry Application Metrics bills by volume, not cardinality, so a
  * single high-cardinality series beats a primary + `.by_device` split: slice by
  * `method` or `device_class` (or both) with group-by at query time. `method`
- * stays usage-gated for privacy, not cardinality.
+ * stays usage-gated for privacy, not cardinality, except on a timeout: a
+ * failure report, not a usage trail. `extra` carries the timeout-only
+ * `backend_state` / `backend_state_changed` attributes.
  */
 export function rpcClientMetric(
   method: string,
   status: string,
   ms: number,
+  extra?: MetricAttributes,
 ): void {
-  const attrs: MetricAttributes = { status, ...deviceTags() };
-  if (usageDataEnabled()) attrs.method = method;
+  const attrs: MetricAttributes = { status, ...deviceTags(), ...extra };
+  if (usageDataEnabled() || status === "timeout") attrs.method = method;
   distribution("comapeo.rpc.client.duration_ms", ms, "millisecond", attrs);
 }
 
