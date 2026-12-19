@@ -132,7 +132,8 @@ final class ControlFrameFixtureTests: XCTestCase {
         let (service, signalExit) = makeMockNodeService(
             socketDir: makeTestDir(),
             rootKeyProvider: { RootKeyResult(key: rootKey, generated: false) },
-            masterKeyCacheProvider: { _ in masterKey }
+            // Keyed on the root key, so a mis-threaded argument sends no master key.
+            masterKeyCacheProvider: { $0 == rootKey ? masterKey : nil }
         )
         defer { signalExit() }
         let backend = try startServiceWithMockBackend(service)

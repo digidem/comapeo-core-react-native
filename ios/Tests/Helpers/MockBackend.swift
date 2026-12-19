@@ -23,9 +23,6 @@ final class MockBackend {
     /// Captured init-frame `rootKey` bytes (base64-decoded). Set after the
     /// handshake completes; nil if no init frame was received.
     private(set) var receivedRootKey: Data?
-    /// Captured init-frame `masterKey` bytes, nil when the service sent a
-    /// rootkey-only frame.
-    private(set) var receivedMasterKey: Data?
     /// Every frame the service sent, verbatim, in order. Read it only after
     /// `waitForHandshake` or `waitForShutdown` has returned.
     private(set) var receivedFrames: [String] = []
@@ -126,7 +123,6 @@ final class MockBackend {
         }
         if let initFrame = frameAfterStarted {
             receivedRootKey = MockBackend.extractKey("rootKey", fromInitFrame: initFrame)
-            receivedMasterKey = MockBackend.extractKey("masterKey", fromInitFrame: initFrame)
         }
         MockNodeServer.sendFramedMessage(fd: fd, message: #"{"type":"ready"}"#)
         handshakeComplete.signal()
