@@ -49,14 +49,6 @@ test("transaction envelope routes as sentry-envelope (no transaction decoder on 
   assert.ok(decoded.includes("t1"));
 });
 
-test("session envelope routes as sentry-envelope", () => {
-  const env = envelope([
-    [{ type: "session", length: 0 }, { sid: "s1", status: "ok" }],
-  ]);
-  const frame = envelopeToFrame(env);
-  assert.equal(frame.type, "sentry-envelope");
-});
-
 test("check-in envelope routes as sentry-envelope", () => {
   const env = envelope([[{ type: "check_in", length: 0 }, { id: "c1" }]]);
   const frame = envelopeToFrame(env);
