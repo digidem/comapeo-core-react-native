@@ -69,6 +69,7 @@ const initPromise = new Promise((resolve, reject) => {
 let initConsumed = false;
 /** @type {Promise<void> | undefined} */
 let shutdownPromise;
+let fatalHandled = false;
 /**
  * The connection `init` arrived on, so the `master-key` reply reaches only
  * the native side that owns the cache. On Android the main app process holds
@@ -183,6 +184,9 @@ async function shutdown() {
 async function handleFatal(phase, error) {
   const err = ensureError(error);
   console.error(`Fatal during ${phase}:`, err);
+  // The first failure is the one native reports; later ones are only logged.
+  if (fatalHandled) return;
+  fatalHandled = true;
   const source = getStringProp(err, "source") || "unknown";
   sentry.captureFatal(phase, err, source);
   try {

@@ -270,3 +270,17 @@ test("control frame typed as an inherited Object property is ignored", async (t)
   assert.equal(await backend.exit(), 0, backend.output());
   assert.ok(!backend.control.types().includes("error"));
 });
+
+test("fatal: the first of two failures is the one reported", async (t) => {
+  const backend = await bootBackend(t);
+
+  backend.control.send({ type: "error-native", phase: "a", message: "first" });
+  backend.control.send({ type: "error-native", phase: "b", message: "second" });
+
+  assert.equal(await backend.exit(), 1, backend.output());
+  const errors = backend.control.frames.filter((f) => f.type === "error");
+  assert.deepEqual(
+    errors.map(({ phase, message }) => ({ phase, message })),
+    [{ phase: "a", message: "first" }],
+  );
+});
