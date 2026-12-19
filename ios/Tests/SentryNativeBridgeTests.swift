@@ -11,6 +11,10 @@ final class SentryNativeBridgeTests: XCTestCase {
 
     override func setUpWithError() throws {
         sink = try SentryEnvelopeSink()
+        start(enableLogs: nil)
+    }
+
+    private func start(enableLogs: Bool?) {
         let config = SentryConfig(
             dsn: sink.dsn,
             environment: "test",
@@ -21,7 +25,7 @@ final class SentryNativeBridgeTests: XCTestCase {
             diagnosticsEnabledDefault: nil,
             applicationUsageDataDefault: nil,
             debugDefault: nil,
-            enableLogs: nil
+            enableLogs: enableLogs
         )
         SentryNativeBridge.initFromConfig(config, userId: "test-user-hash")
         XCTAssertTrue(SentrySDK.isEnabled)
@@ -99,5 +103,21 @@ final class SentryNativeBridgeTests: XCTestCase {
         )
         XCTAssertEqual(values[SentryTags.exitBucket] as? String, "memory_pressure")
         XCTAssertEqual(values[SentryTags.exitCauseClass] as? String, "memory")
+    }
+
+    func testLogSendsNothingWhenEnableLogsIsUnset() throws {
+        SentryNativeBridge.log(level: .info, message: "socket path /private/var/x")
+        SentryNativeBridge.captureMessage("after log")
+        _ = waitForItems(ofType: "event")
+        XCTAssertTrue(sink.items(ofType: "log").isEmpty, "log item sent with enableLogs unset")
+    }
+
+    func testLogSendsALogItemWhenEnableLogsIsSet() throws {
+        SentrySDK.close()
+        start(enableLogs: true)
+        SentryNativeBridge.log(level: .info, message: "enabled log line")
+
+        let logs = waitForItems(ofType: "log").flatMap { $0.payload["items"] as? [[String: Any]] ?? [] }
+        XCTAssertTrue(logs.contains { $0["body"] as? String == "enabled log line" }, "\(logs)")
     }
 }

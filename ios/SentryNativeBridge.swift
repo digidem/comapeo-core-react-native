@@ -19,6 +19,9 @@ enum SpanStatus: String {
 /// `SentryFgsBridge.init` from `ComapeoCoreService.onCreate`. JS-side
 /// `Sentry.init` runs with `autoInitializeNativeSdk: false`.
 enum SentryNativeBridge {
+    // sentry-cocoa 9.27+ no longer gates SentrySDK.logger on options.enableLogs.
+    private static var logsEnabled = false
+
     /// Idempotent. Caller must pass non-nil config; skip the call when
     /// `loadFromMainBundle()` returns nil. Mirror of Android
     /// `SentryFgsBridge.init` — the iOS process IS the "FGS" since iOS
@@ -31,6 +34,7 @@ enum SentryNativeBridge {
         applicationUsageData: Bool = false
     ) {
         if SentrySDK.isEnabled { return }
+        logsEnabled = config.enableLogs == true
         let opts = Options()
         opts.dsn = config.dsn
         opts.environment = config.environment
@@ -38,6 +42,7 @@ enum SentryNativeBridge {
         opts.sampleRate = NSNumber(value: config.sampleRate ?? 1.0)
         opts.tracesSampleRate = NSNumber(value: config.tracesSampleRate ?? 0.0)
         opts.sendDefaultPii = false
+        opts.enableLogs = logsEnabled
         opts.beforeSend = { event in
             SentryScopeTier.trimEvent(event, applicationUsageData: applicationUsageData)
         }
@@ -130,13 +135,14 @@ enum SentryNativeBridge {
         SentrySDK.metrics.count(key: key, value: value, attributes: converted)
     }
 
-    /// Forward to Sentry's structured-log pipeline. The Cocoa SDK drops
-    /// the call silently when the host hasn't enabled logs at init.
+    /// Forward to Sentry's structured-log pipeline; no-op unless the
+    /// plugin's `enableLogs` was set at init.
     static func log(
         level: LogLevel,
         message: String,
         attributes: [String: Any] = [:]
     ) {
+        guard logsEnabled else { return }
         let attrs = attributes.compactMapValues { $0 }
         let logger = SentrySDK.logger
         switch level {

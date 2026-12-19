@@ -977,7 +977,7 @@ the other three compose on top of it:
   primitive. Always writes a logcat / os_log line at the
   matching priority; also forwards to Sentry's
   structured-log pipeline (`Sentry.logger.*` Android,
-  `SentrySDK.logger.*` iOS), which the SDK gates on
+  `SentrySDK.logger.*` iOS), gated on the plugin's
   `enableLogs`. Use for debug noise, cache-check diagnostics,
   guard-rejection paths.
 - **`logCrumb(category, message, level, data)`** — `log()`
@@ -1029,17 +1029,16 @@ on RPC errors, and let the sampled-trace span infrastructure
 pipeline (`SentrySDK.logger.*` / `Sentry.logger.*`),
 queryable independently in the Logs UI and *not* attached
 to events the way breadcrumbs are. Our `log()` primitive
-forwards every call through this pipeline; the SDK gates
-on `enableLogs` so it costs nothing for consumers who
-haven't opted in.
+forwards every call through this pipeline, gated on the
+plugin's `enableLogs` (by the SDK option on Android, and by
+the bridge itself on iOS, since sentry-cocoa 9.27+ no
+longer gates the logger), so it costs nothing for consumers
+who haven't opted in.
 
 To enable: set `enableLogs: true` on the
-`@comapeo/core-react-native` plugin (controls the Android
-FGS-process hub, where we own the SDK init) and on
-`Sentry.init({ enableLogs: true, ... })` in the host app
-(controls the main-process hub on Android and the
-single-process hub on iOS — that init is the host's, not
-ours, on those paths). When enabled, every `log` /
+`@comapeo/core-react-native` plugin. The native inits on
+both platforms, the backend and `initSentry()` all read
+it. When enabled, every `log` /
 `logCrumb` / `logException` / `logCapture` call lands in
 the Logs UI in addition to its primary destination,
 giving cross-process timeline reconstruction across

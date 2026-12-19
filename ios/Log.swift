@@ -7,8 +7,8 @@ enum LogLevel: String {
 }
 
 /// Single entry point for diagnostic output. Writes an `os_log` line and
-/// forwards to Sentry's structured-log pipeline (no-op when the host
-/// hasn't enabled logs at SDK init).
+/// forwards to Sentry's structured-log pipeline (no-op unless the
+/// plugin's `enableLogs` is set).
 func log(
     _ message: String,
     level: LogLevel = .debug,

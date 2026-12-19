@@ -293,7 +293,7 @@ Info.plist keys at prebuild.
 | `diagnosticsEnabledDefault` | no | Fresh-install default for the diagnostics toggle. |
 | `applicationUsageDataDefault` | no | Fresh-install default for the application-usage-data toggle. Keep off in production. |
 | `debugDefault` | no | Fresh-install default for the debug toggle (per-RPC traces + richer capture, auto-expires 72h after enable). Keep off in production. |
-| `enableLogs` | no | Forward Sentry structured logs from the backend process. Pair with `enableLogs: true` in your host `Sentry.init` setup. |
+| `enableLogs` | no | Send Sentry structured logs from the native layers, the backend process and `initSentry()`. Off by default. |
 
 Omitting `sentry` (or removing it on a re-prebuild) strips all keys this plugin
 owns, leaving any keys other plugins wrote in place.
