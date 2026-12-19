@@ -55,6 +55,28 @@ test("close() resolves when a connection errors during teardown", async (t) => {
   assert.equal(server.state, "closed");
 });
 
+test(
+  "close() resolves when a client has stopped reading",
+  { timeout: 10_000 },
+  async (t) => {
+    /** @type {Array<import('node:net').Socket>} */
+    const accepted = [];
+    const server = new ServerHelper((socket) => accepted.push(socket));
+    const path = socketPath();
+    await server.listen(path);
+
+    // No "data" listener, so this client never reads.
+    await connectSocket(t, path);
+    await waitFor(() => accepted.length === 1, { message: "connection accepted" });
+    const serverSocket = /** @type {import('node:net').Socket} */ (accepted[0]);
+    // More than the socket buffers hold, so the write cannot finish.
+    serverSocket.write(Buffer.alloc(4 * 1024 * 1024));
+
+    await server.close();
+    assert.equal(server.state, "closed");
+  },
+);
+
 test("close() is a no-op when already closed", async () => {
   const server = new ServerHelper(() => {});
   const path = socketPath();
