@@ -323,7 +323,14 @@ function sendMasterKeyFrame(keyManager) {
         // reachable. `$blobs.getUrl()` / `$icons.getUrl()` await the server's
         // address (5s timeout, else AbortError). Non-fatal: surface listen
         // failures to getUrl() callers only.
-        fastify.listen({ host: "127.0.0.1", port: 0 }).catch(() => {});
+        fastify.listen({ host: "127.0.0.1", port: 0 }).catch((err) => {
+          console.error("Blob/icon server failed to listen", err);
+          sentry.captureFatal(
+            "blob-server-init",
+            ensureError(err),
+            "fastify-listen",
+          );
+        });
 
         // Map server is non-critical: boot must still reach "ready" if it
         // fails. Isolate construction *and* listen() inside one promise so any
