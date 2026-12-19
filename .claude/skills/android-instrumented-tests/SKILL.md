@@ -82,7 +82,7 @@ Two tags (`android/src/main/java/com/comapeo/core/log.kt`,
 
 ```sh
 adb logcat -c
-adb logcat -s ComapeoCore Comapeo:NodeJS
+adb logcat | grep -E 'ComapeoCore|Comapeo:NodeJS'
 adb logcat --pid "$(adb shell pidof -s com.comapeo.core.integration:ComapeoCore)"
 ```
 

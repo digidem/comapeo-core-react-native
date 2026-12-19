@@ -79,7 +79,7 @@ module's Kotlin logs under `ComapeoCore`. The backend runs in the
 `<package>:ComapeoCore` process.
 
 ```sh
-adb logcat -s Comapeo:NodeJS ComapeoCore
+adb logcat | grep -E 'ComapeoCore|Comapeo:NodeJS'
 ```
 
 - `dlopen failed: library "lib<name>__<version>.so" not found`: the file is
