@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import os from "node:os";
 
 import * as Sentry from "@sentry/node-core";
 
@@ -273,6 +274,47 @@ test("initialScope carries the native-derived user.id on outgoing events", async
     "e15e7255ae360358",
     "event must carry the --sentryUserId value as user.id",
   );
+
+  await Sentry.close();
+});
+
+test("no host name leaves the backend on events, metrics or logs", async () => {
+  initSentry({ ...baseArgv, debug: false, sentryEnableLogs: true });
+
+  /** @type {import("./sentry-frame.js").SentryFrame[]} */
+  const captured = [];
+  setSink((frame) => captured.push(frame));
+
+  Sentry.captureMessage("host name smoke");
+  Sentry.metrics.count("comapeo.test.host_name_smoke", 1);
+  Sentry.logger.info("host name smoke");
+  await flush(2000);
+
+  const [eventFrame] = captured.flatMap((f) =>
+    f.type === "sentry-event" ? [f] : [],
+  );
+  assert.ok(eventFrame, "no event frame reached the sink");
+  assert.equal(eventFrame.payload.server_name, undefined);
+
+  const envelopes = captured.flatMap((f) =>
+    f.type === "sentry-envelope"
+      ? [Buffer.from(f.data, "base64").toString("utf-8")]
+      : [],
+  );
+  assert.ok(
+    envelopes.some((e) => e.includes('"type":"trace_metric"')),
+    "no metric envelope reached the sink",
+  );
+  assert.ok(
+    envelopes.some((e) => e.includes('"type":"log"')),
+    "no log envelope reached the sink",
+  );
+
+  const hostname = os.hostname();
+  for (const text of [JSON.stringify(eventFrame.payload), ...envelopes]) {
+    assert.ok(!text.includes("server.address"), "server.address was sent");
+    assert.ok(!text.includes(hostname), "the host name was sent");
+  }
 
   await Sentry.close();
 });
