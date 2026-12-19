@@ -1,0 +1,217 @@
+// Boots the real backend entry in a child process and plays the native side
+// over the control socket. The one place that tests boot, fatal and shutdown.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  closeComapeoCoreClient,
+  createComapeoCoreClient,
+} from "@comapeo/ipc/client.js";
+
+import { SocketMessagePort } from "./lib/message-port.js";
+import { delay, waitFor } from "./lib/test-helpers.mjs";
+
+const LOADER = fileURLToPath(new URL("./loader.mjs", import.meta.url));
+// Well inside the shortest native stop timeout (5 s on iOS).
+const EXIT_TIMEOUT_MS = 3000;
+
+/**
+ * @typedef {{ type: string } & Record<string, unknown>} Frame
+ */
+
+/**
+ * Spawns the backend and connects a control client to it, without sending
+ * `init`.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {string[]} [flags] Extra argv, e.g. the `--sentry*` flags.
+ */
+async function spawnBackend(t, flags = []) {
+  const dir = await mkdtemp(join(tmpdir(), "comapeo-boot-"));
+  const rpcSocketPath = join(dir, "rpc.sock");
+  const controlSocketPath = join(dir, "control.sock");
+  const child = spawn(
+    process.execPath,
+    [
+      LOADER,
+      rpcSocketPath,
+      controlSocketPath,
+      join(dir, "storage"),
+      "",
+      "",
+      ...flags,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let output = "";
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  /** @type {Promise<number | null>} */
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await exited;
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  const control = await connectControl(t, controlSocketPath);
+
+  return {
+    control,
+    rpcSocketPath,
+    controlSocketPath,
+    output: () => output,
+    /**
+     * Resolves with the exit code. Rejects if the backend is still running
+     * after `EXIT_TIMEOUT_MS`.
+     *
+     * @returns {Promise<number | null>}
+     */
+    exit() {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(
+            new Error(
+              `backend still running after ${EXIT_TIMEOUT_MS} ms\n${output}`,
+            ),
+          );
+        }, EXIT_TIMEOUT_MS);
+        exited.then((code) => {
+          clearTimeout(timer);
+          resolve(code);
+        });
+      });
+    },
+  };
+}
+
+/**
+ * Spawns the backend and takes it to `ready` the way native does.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {string[]} [flags]
+ */
+async function bootBackend(t, flags) {
+  const backend = await spawnBackend(t, flags);
+  await backend.control.frame("started");
+  backend.control.send({
+    type: "init",
+    rootKey: randomBytes(16).toString("base64"),
+  });
+  await backend.control.frame("ready");
+  return backend;
+}
+
+/**
+ * A control-socket client speaking the wire format directly (4-byte
+ * little-endian length + JSON), so the test does not lean on the code under
+ * test to decode frames.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {string} path
+ */
+async function connectControl(t, path) {
+  const socket = await connectWhenBound(t, path);
+  /** @type {Frame[]} */
+  const frames = [];
+  let buffered = Buffer.alloc(0);
+  socket.on("data", (chunk) => {
+    buffered = Buffer.concat([buffered, chunk]);
+    while (buffered.length >= 4) {
+      const end = 4 + buffered.readUInt32LE(0);
+      if (buffered.length < end) break;
+      frames.push(JSON.parse(buffered.toString("utf8", 4, end)));
+      buffered = buffered.subarray(end);
+    }
+  });
+  let closed = false;
+  socket.once("close", () => (closed = true));
+
+  return {
+    frames,
+    types: () => frames.map((frame) => frame.type),
+    /** @param {Frame} frame */
+    send(frame) {
+      const body = Buffer.from(JSON.stringify(frame));
+      const head = Buffer.alloc(4);
+      head.writeUInt32LE(body.length);
+      socket.write(Buffer.concat([head, body]));
+    },
+    /**
+     * Resolves with the first frame of `type` once it has arrived.
+     *
+     * @param {string} type
+     */
+    async frame(type) {
+      await waitFor(() => frames.some((frame) => frame.type === type), {
+        timeout: 10_000,
+        message: `"${type}" frame (got ${frames.map((f) => f.type)})`,
+      });
+      return /** @type {Frame} */ (frames.find((f) => f.type === type));
+    },
+    async closed() {
+      await waitFor(() => closed, { message: "control socket closed" });
+    },
+  };
+}
+
+/**
+ * The backend binds its sockets some time after spawn, so retry until the
+ * connect succeeds.
+ *
+ * @param {import('node:test').TestContext} t
+ * @param {string} path
+ * @returns {Promise<net.Socket>}
+ */
+async function connectWhenBound(t, path) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const socket = net.connect(path);
+    const error = await new Promise((resolve) => {
+      socket.once("connect", () => resolve(undefined));
+      socket.once("error", resolve);
+    });
+    if (!error) {
+      socket.on("error", () => {});
+      t.after(() => socket.destroy());
+      return socket;
+    }
+    if (Date.now() > deadline) throw error;
+    await delay(20);
+  }
+}
+
+/**
+ * @param {import('node:test').TestContext} t
+ * @param {string} path
+ */
+async function connectRpc(t, path) {
+  const socket = await connectWhenBound(t, path);
+  const port = new SocketMessagePort(socket);
+  const client = createComapeoCoreClient(port);
+  port.start();
+  t.after(() => closeComapeoCoreClient(client));
+  return client;
+}
+
+test("boot: started, then init, then master-key and ready", async (t) => {
+  const { control } = await bootBackend(t);
+
+  assert.deepEqual(control.types(), ["started", "master-key", "ready"]);
+});
+
+test("shutdown: replies stopping and exits 0", async (t) => {
+  const backend = await bootBackend(t);
+
+  backend.control.send({ type: "shutdown" });
+
+  assert.equal(await backend.exit(), 0, backend.output());
+  assert.equal(backend.control.types().at(-1), "stopping");
+});
