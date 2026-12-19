@@ -297,7 +297,11 @@ function sendMasterKeyFrame(keyManager) {
     // Before `boot.manager-init`, not after: the boot memory spike is where
     // low-end Android gets killed, and a boot that dies later still leaves
     // native with a cache entry that skips the derivation next time.
-    if (!cachedMasterKey) sendMasterKeyFrame(keyManager);
+    if (!cachedMasterKey) {
+      sendMasterKeyFrame(keyManager);
+      // `postMessage` only queues, and the construction below is synchronous.
+      await initReplyPort?.drained();
+    }
 
     // Dashboard label (`boot.manager-init`) vs. wire phase (`construct`)
     // used by native error frames.
