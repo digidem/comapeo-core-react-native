@@ -45,6 +45,10 @@ enum SentryMetricScrub {
         return false
     }
 
+    static func removingForbiddenAttributes<Value>(_ attributes: [String: Value]) -> [String: Value] {
+        attributes.filter { !forbiddenMetricTagNames.contains($0.key) }
+    }
+
     private static func matchesForbiddenPattern(_ value: String) -> Bool {
         let range = NSRange(value.startIndex..., in: value)
         return forbiddenMetricValuePatterns.contains {

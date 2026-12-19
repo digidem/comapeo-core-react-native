@@ -44,6 +44,12 @@ enum SentryNativeBridge {
         opts.beforeSendSpan = { span in
             SentryScopeTier.trimSpan(span, applicationUsageData: applicationUsageData)
         }
+        // The SDK adds device.model and os.version after `countMetric`'s gate; this hook runs after that.
+        opts.beforeSendMetric = { metric in
+            var metric = metric
+            metric.attributes = SentryMetricScrub.removingForbiddenAttributes(metric.attributes)
+            return metric
+        }
         // initialScope runs once on init; same shape Android achieves
         // via `options.setTag(...)` in its `SentryAndroid.init` block.
         opts.initialScope = { scope in
@@ -76,12 +82,12 @@ enum SentryNativeBridge {
     }
 
     static func captureException(_ error: Error, tags: [String: String] = [:]) {
-        // Build an Event explicitly so per-call tags ride on the event,
-        // not on the (leaky) global scope — the scope/block capture
-        // overloads aren't reachable from Swift consumers.
-        let event = Event(error: error as NSError)
-        event.tags = mergedTags(tags)
-        SentrySDK.capture(event: event)
+        // `Event(error:)` never serialises the error; only `capture(error:)` builds the exception.
+        SentrySDK.capture(error: error) { scope in
+            for (key, value) in mergedTags(tags) {
+                scope.setTag(value: value, key: key)
+            }
+        }
     }
 
     static func captureMessage(
