@@ -1,5 +1,7 @@
 package com.comapeo.core
 
+import io.sentry.SentryMetricsEvent
+
 /**
  * Forbidden-name/value gate for metrics emitted through the native SDK,
  * mirroring the `isForbiddenMetric` check the JS/Node paths run.
@@ -46,5 +48,19 @@ internal object SentryMetricScrub {
             }
         }
         return false
+    }
+
+    /** For `metrics.beforeSend`. Strips forbidden attribute names instead of dropping,
+     *  because the SDK itself puts `device.model` and `os.version` on every metric. */
+    fun scrub(metric: SentryMetricsEvent): SentryMetricsEvent? {
+        if (metric.name in FORBIDDEN_METRIC_TAG_NAMES) return null
+        val kept = metric.attributes?.filterKeys { it !in FORBIDDEN_METRIC_TAG_NAMES }
+            ?: return metric
+        for (attribute in kept.values) {
+            val value = attribute.value as? String ?: continue
+            if (FORBIDDEN_METRIC_VALUE_PATTERNS.any { it.containsMatchIn(value) }) return null
+        }
+        metric.attributes = kept
+        return metric
     }
 }

@@ -14,13 +14,17 @@ import io.sentry.JsonObjectReader
 import io.sentry.NoOpLogger
 import io.sentry.Sentry
 import io.sentry.SentryAttribute
+import io.sentry.SentryAttributeType
 import io.sentry.SentryAttributes
 import io.sentry.SentryBaseEvent
 import io.sentry.SentryDate
 import io.sentry.SentryEvent
 import io.sentry.SentryLevel
+import io.sentry.SentryLogEventAttributeValue
 import io.sentry.SentryLogLevel
+import io.sentry.SentryMetricsEvent
 import io.sentry.SentryNanotimeDate
+import io.sentry.SentryOptions
 import io.sentry.SpanStatus
 import io.sentry.TracesSamplingDecision
 import io.sentry.TransactionContext
@@ -93,19 +97,7 @@ object SentryFgsBridge {
                 // event.modules is skipped (sentry-java's setter is package-private).
                 config.moduleVersion?.let { options.setTag("comapeo.rn", it) }
                 config.moduleSha?.let { options.setTag("comapeo.rn.sha", it) }
-                // Normalise `device.family` to "Android". sentry-android's
-                // ContextUtils.getFamily() returns `Build.MODEL.split(" ")[0]`
-                // (so "Google" on a Pixel/emulator); the main-process events
-                // — captured via @sentry/react-native, which doesn't fetch a
-                // device.family from native — surface as "Android" in
-                // Sentry's UI via server-side derivation from `os.name`. Set
-                // it explicitly here so FGS-captured spans like
-                // `comapeo.boot` match the main-process value rather than
-                // splitting the dashboard.
-                options.addEventProcessor(NormalizeDeviceFamilyProcessor)
-                // After NormalizeDeviceFamilyProcessor so the trimmed device
-                // context keeps the normalised family value.
-                options.addEventProcessor(TierScopeEventProcessor(applicationUsageData))
+                installBeforeSendHooks(options, applicationUsageData)
             }
 
             // SentryOptions has no "set context at init" hook; ride a configureScope after init.
@@ -135,6 +127,23 @@ object SentryFgsBridge {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "SentryFgsBridge.init failed; continuing without FGS Sentry", t)
+        }
+    }
+
+    /** Hooks, not event processors: a processor added in the init callback
+     *  runs before sentry-android fills in device/os/app, so it trims nothing. */
+    internal fun installBeforeSendHooks(options: SentryOptions, applicationUsageData: Boolean) {
+        val tier = TierScopeEventProcessor(applicationUsageData)
+        options.setBeforeSend { event, hint ->
+            NormalizeDeviceFamilyProcessor.process(event, hint)
+            tier.process(event, hint)
+        }
+        options.setBeforeSendTransaction { transaction, hint ->
+            NormalizeDeviceFamilyProcessor.process(transaction, hint)
+            tier.process(transaction, hint)
+        }
+        options.metrics.setBeforeSend { metric, _ ->
+            SentryMetricScrub.scrub(metric)?.also(NormalizeDeviceFamilyProcessor::normalize)
         }
     }
 
@@ -489,10 +498,9 @@ object SentryFgsBridge {
 }
 
 /**
- * Forces `device.family = "Android"` on every event sentry-android emits
- * from this process. See the comment at the addEventProcessor callsite in
- * [SentryFgsBridge.init] for the rationale (cross-process consistency
- * with the main-process @sentry/react-native value).
+ * Forces `device.family = "Android"`. sentry-android sets it to the first word
+ * of `Build.MODEL`, while main-process events (@sentry/react-native) show
+ * "Android", so leaving it would split dashboards by process.
  */
 internal object NormalizeDeviceFamilyProcessor : EventProcessor {
     override fun process(event: SentryEvent, hint: Hint): SentryEvent? {
@@ -508,4 +516,16 @@ internal object NormalizeDeviceFamilyProcessor : EventProcessor {
     private fun normalize(event: SentryBaseEvent) {
         event.contexts.device?.family = "Android"
     }
+
+    // On a metric this is often the whole model name, which the scrub forbids as `device.model`.
+    fun normalize(metric: SentryMetricsEvent) {
+        if (metric.attributes?.containsKey(FAMILY_ATTRIBUTE) == true) {
+            metric.setAttribute(
+                FAMILY_ATTRIBUTE,
+                SentryLogEventAttributeValue(SentryAttributeType.STRING, "Android"),
+            )
+        }
+    }
+
+    private const val FAMILY_ATTRIBUTE = "device.family"
 }
