@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import util from "node:util";
 
 import {
   scrubString,
@@ -40,6 +41,27 @@ for (const { name, metricName, attributes, expect } of forbiddenMetricCases) {
     assert.equal(isForbiddenMetric(metricName, attributes), expect);
   });
 }
+
+test("scrubString redacts every byte of a key Buffer formatted by this Node", () => {
+  // Byte values 161-176 (hex a1-b0) and 200-231 appear nowhere else in the output.
+  const rootKey = Buffer.from(Array.from({ length: 16 }, (_, i) => 161 + i));
+  const masterKey = Uint8Array.from({ length: 32 }, (_, i) => 200 + i);
+  const formatted = [
+    { key: rootKey, input: util.inspect({ type: "init", rootKey }) },
+    { key: rootKey, input: util.format("init frame %o", { rootKey }) },
+    { key: rootKey, input: JSON.stringify({ type: "init", rootKey }) },
+    { key: masterKey, input: util.inspect({ masterKey }) },
+    { key: masterKey, input: util.format("init frame %o", { masterKey }) },
+    { key: masterKey, input: JSON.stringify({ masterKey }) },
+  ];
+  for (const { key, input } of formatted) {
+    const out = scrubString(input);
+    const leaked = [...key].filter((b) =>
+      new RegExp(`\\b(?:${b}|${b.toString(16)})\\b`).test(out),
+    );
+    assert.deepEqual(leaked, [], out);
+  }
+});
 
 test("scrubEvent redacts numeric lat/lng stored as object fields", () => {
   const event = {
