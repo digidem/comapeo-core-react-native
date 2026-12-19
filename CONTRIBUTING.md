@@ -1,217 +1,198 @@
 # Contributing
 
-Thanks for contributing to `@comapeo/core-react-native`. This guide covers the
-development setup, how to run the tests, and the commit/PR/release conventions.
+This guide covers setting up a working copy, the npm scripts, running each test
+layer on your own machine, and the pull request and release conventions.
 
-For installation and usage of the published module see the [README](./README.md).
-For the architecture, process model, and directory-by-directory breakdown see
-[AGENTS.md](./AGENTS.md).
+Using the module in an app is covered in the [README](./README.md). For
+orientation start with [AGENTS.md](./AGENTS.md); how the runtime works is in
+[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md), and what CI runs and when is in
+[docs/TESTING.md](./docs/TESTING.md).
 
 ## Prerequisites
 
-- Node.js 24 (see [.nvmrc](./.nvmrc); `fnm use` or `nvm use` picks it up).
-- For iOS work: macOS with Xcode. For Android work: Android Studio / SDK + NDK.
+- Node.js 24, pinned in [.nvmrc](./.nvmrc) (`fnm use` or `nvm use` picks it up).
+- For iOS: macOS with Xcode 26.4 or later, which Expo SDK 56 requires.
+- For Android: Android Studio or the Android SDK, and Java 17. Gradle downloads
+  the NDK version the module pins (`android/build.gradle`) if it is missing.
 - For local end-to-end runs: [Maestro](https://docs.maestro.dev)
-  (`curl -fsSL "https://get.maestro.mobile.dev" | bash`) and Java 17+.
+  (`curl -fsSL "https://get.maestro.mobile.dev" | bash`), which also needs
+  Java 17 or later.
+
+## Setup
 
 ```bash
-npm install        # install module deps and build the module (prepare)
+npm install        # install the module's dependencies and build src/ (prepare)
 npm run setup      # fetch nodejs-mobile, build the backend, install the test apps
 ```
 
-`npm run setup` runs, in order:
+`npm install` does not build the embedded backend, and no native build works
+without it. `npm run setup` does three things:
 
-- `download:nodejs-mobile` — pulls `NodeMobile.xcframework` (iOS) and `libnode.so`
-  per ABI plus headers (Android) into place; these are not committed. It fetches
-  the `lite` runtime flavour, which drops ICU, the inspector, `node:sqlite` and
-  TypeScript type-stripping — none of which we use. `NODEJS_MOBILE_FLAVOR=full`
-  fetches the full one; the two ship identical headers, so addon prebuilds work
-  against either.
-- `backend:build` — bundles the Node.js backend (`backend/`) that gets embedded in
-  the app. `npm install` alone does **not** build it.
-- installs dependencies for the two test apps (`apps/integration`, `apps/e2e`).
+- `download:nodejs-mobile` fetches the Node runtime for both platforms, which
+  is not committed.
+- `backend:build` installs `backend/`'s own dependencies (`backend:install`,
+  an `npm ci`), bundles the backend and places it, with its native addons, in
+  the module's `android/` and `ios/` folders.
+- `npm install` in `apps/integration` and `apps/e2e`.
 
-Re-run `npm run setup` after pulling changes that bump the nodejs-mobile version
-or touch the backend. The individual steps are also available on their own
-(`npm run download:nodejs-mobile`, `npm run backend:build`).
+[docs/BUILD.md](./docs/BUILD.md) explains the first two, including how the
+runtime version and flavour are chosen.
 
-### Backend sourcemaps
+Run `npm run setup` again after pulling a change that bumps the nodejs-mobile
+version or touches `backend/`. Each step also runs on its own.
 
-`backend:build` emits one bundle per platform, with its sourcemap relocated to a
-sibling `nodejs-sourcemaps/` directory so it never enters the APK/IPA.
-Symbolication is server-side: `@sentry/rollup-plugin` embeds a content-derived
-debug ID in the bundle, the consuming app uploads the maps with
-`comapeo-rn-upload-sourcemaps`, and Sentry matches them by that ID.
+There are two npm projects, the repo root and `backend/`, each with its own
+lockfile. Dependency changes usually touch both.
 
-The backend deliberately does **not** run with `--enable-source-maps` in any
-variant. Measured on the Node 18 nodejs-mobile used to pin, `findSourceMap()`
-re-parsed the whole map on every `Error.stack` format — roughly 320 ms and
-250–470 MB of garbage per error for our 19 MB map, enough to wedge the event
-loop for tens of seconds on a low-end device. Node has since reworked its
-source-map cache; the flag stays off until that's re-measured on device. For a
-stack you have in a terminal rather than in Sentry, `comapeo-rn-symbolicate`
-remaps it offline from the shipped maps.
+## npm scripts
 
-## Repository layout
+`package.json` is authoritative. The scripts for building and setup:
 
-This is a single published npm package with its build tooling and test apps in
-the same repo. The short version (full detail in [AGENTS.md](./AGENTS.md)):
+| Script | What it does |
+|---|---|
+| `setup` | First-time setup, as above |
+| `build` | Compile the module's TypeScript (`expo-module build`) |
+| `clean` | Remove build output |
+| `download:nodejs-mobile` | Re-fetch the Node runtime and headers |
+| `backend:install` | `npm ci` in `backend/` |
+| `backend:build` | Install and bundle the backend for both platforms |
+| `open:ios`, `open:android` | Open the integration app in Xcode or Android Studio (run a prebuild first) |
 
-- `src/`, `android/`, `ios/` — the published module.
-- `backend/` — the Node.js backend rolled up by `scripts/build-backend.ts` and
-  embedded in the app.
-- `apps/integration/` — Expo app used as the integration-test harness (it also
-  runs as a dev app). Not published. Its `ios/` and `android/` trees are
-  gitignored and regenerated by `expo prebuild`; the source-of-truth test files
-  live under `apps/integration/tests/` and are re-injected by the app-only config
-  plugins.
-- `apps/e2e/` + `maestro/e2e.yaml` — the end-to-end test app and its Maestro flow
-  (run on BrowserStack in CI).
-- `scripts/` — build tooling and the local Android test runner
-  (`run-instrumented-tests.sh`).
+The test scripts are in the next section. The lifecycle scripts run on their
+own: `prepare` (on `npm install`) writes the version file, checks the Sentry
+dependency pins and builds `src/`; `prepack` rebuilds the backend so that the
+published tarball contains it.
 
-## Development
-
-Module and backend:
+Each test app has its own scripts. `build:ios` and `build:android` make a
+Release build and install it on a running simulator or emulator. They pass
+`--no-install`, which skips CocoaPods (the iOS dependency manager), so if an
+app's `ios/` folder is new or its pods are out of date, run `pod install` in
+it first. The apps' `ios`, `android` and `start` scripts make a debug build
+that loads JS from Metro, for quick work on JS:
 
 ```bash
-npm run build              # compile the module's TypeScript (expo-module build)
-npm run clean              # remove build artifacts
-npm run lint               # ESLint
-npm run backend:build      # bundle the embedded Node.js backend (backend/)
-npm run download:nodejs-mobile   # re-fetch the nodejs-mobile runtime + headers
-npm run open:ios           # open the integration app in Xcode
-npm run open:android       # open the integration app in Android Studio
+npm --prefix apps/integration run build:android   # Release build of the integration app
+npm --prefix apps/integration run ios             # debug build with Metro
 ```
 
-Building the test apps. Each app's `build:*` script runs `expo prebuild` then a
-**Release** build onto a connected simulator/emulator (after `npm run setup` has
-installed its deps and built the embedded backend in via the config plugin):
-
-```bash
-npm run e2e:ios                                  # e2e, iOS Release build + install (alias of apps/e2e build:ios)
-npm run e2e:android                              # e2e, Android Release build + install
-
-# the underlying per-app Release builds (each app has both):
-npm --prefix apps/e2e run build:ios              # e2e, iOS Release
-npm --prefix apps/e2e run build:android          # e2e, Android Release
-npm --prefix apps/integration run build:ios      # integration, iOS Release
-npm --prefix apps/integration run build:android  # integration, Android Release
-```
-
-`build:ios` (`expo run:ios --configuration Release`) and `build:android`
-(`expo run:android --variant release`) build the **Release** configuration onto
-a connected simulator/emulator — what the e2e suite drives locally (see below),
-and handy for release-only behaviour and FGS cold-start timing (debug is ~10×
-slower). They are _not_ the BrowserStack artifacts: CI builds those separately in
-[e2e-reusable.yml](.github/workflows/e2e-reusable.yml) — Android via
-`gradlew assembleRelease` (an APK) and iOS via `xcodebuild archive` (an unsigned
-arm64 _device_ `.ipa` that can't run on a simulator at all).
-
-The e2e app imports `@comapeo/core-react-native` (this repo) through a
-`node_modules/@comapeo/core-react-native` symlink to the repo root — deliberately
-**not** a tsconfig `paths` alias, which would make Metro load the module twice
-and collide the two IPC singletons' RPC message IDs.
-`apps/e2e/scripts/link-local-module.js` creates that symlink idempotently:
-`metro.config.js` calls it when Metro loads, and the CI typecheck step runs it
-directly, because `tsc` never loads Metro and `expo prebuild` doesn't create the
-link either. If you get `Cannot find module '@comapeo/core-react-native…'` while
-typechecking the e2e app, run `node apps/e2e/scripts/link-local-module.js` first.
-
-For a plain dev/demo run with Metro and fast JS reload (not e2e — see
-[§"End-to-end locally"](#end-to-end-locally) for why a dev build doesn't help
-there), use an app's own `ios` / `android` / `start` scripts, e.g.
-`npm --prefix apps/integration run ios`.
+Use a Release build when timing anything. A debug build is much slower: the
+foreground service's start-up, for example, takes about ten times as long.
 
 ## Tests
 
-Run `npm run lint` and `npm run test` before opening a PR.
+Before opening a pull request, run `npm run lint`, `npm test` and
+`npm run test:scripts`, which is what the `Lint & Unit Tests` check runs. If you
+changed `backend/`, also run `npm run backend:test`: CI does not run it.
 
-How the suites, workflows, and CI gating fit together (the merge queue, the
-e2e trust boundary, why some checks run where they do) is documented in
-[docs/TESTING.md](./docs/TESTING.md). This section is the short how-to.
+| Layer | Command | Needs |
+|---|---|---|
+| Lint | `npm run lint` | |
+| JS unit | `npm test` | |
+| Script tests | `npm run test:scripts` | |
+| Backend unit | `npm run backend:test` | `backend/` installed (`npm run setup`) |
+| Swift package | `npm run test:swift` | macOS, no simulator |
+| JVM unit | `npm run test:android:unit` | no device |
+| Android instrumented | `npm run test:android` | a running emulator or device |
+| iOS integration | `npm run test:ios` | the integration app prebuilt, and a simulator |
+| End-to-end | `npm run e2e:ios` or `e2e:android`, then `npm run e2e:test` | Maestro, a simulator or emulator |
 
-Each of the seven test layers (see [docs/TESTING.md §2](./docs/TESTING.md) for
-what each one verifies) has a root script:
+The workflow files in `.github/workflows/` hold the exact flags and devices CI
+uses.
 
-| Layer                | Command                                                    | Notes                                            |
-| -------------------- | ---------------------------------------------------------- | ------------------------------------------------ |
-| JS lint              | `npm run lint`                                             | ESLint                                           |
-| JS unit              | `npm run test`                                             | TypeScript unit tests (`src/__tests__/`)         |
-| Backend unit         | `npm run backend:test`                                     | Node `--test` suite in `backend/`                |
-| Swift package        | `npm run test:swift`                                       | macOS, no simulator (`cd ios && swift test`)     |
-| JVM unit             | `npm run test:android:unit`                                | no device                                        |
-| Android instrumented | `npm run test:android`                                     | needs a booted emulator / device                 |
-| iOS integration      | `npm run test:ios`                                         | needs the integration app prebuilt + a simulator |
-| End-to-end (local)   | `npm run e2e:ios` / `e2e:android`, then `npm run e2e:test` | Release build + Maestro; see below               |
+### Android
 
-The native/integration commands are slower and platform-specific. The CI
-workflows remain the source of truth for the exact flags and device matrix:
-[ios-tests.yml](.github/workflows/ios-tests.yml),
-[android-tests.yml](.github/workflows/android-tests.yml),
-[e2e-tests.yml](.github/workflows/e2e-tests.yml). `test:android` /
-`test:android:unit` wrap
-[`scripts/run-instrumented-tests.sh`](./scripts/run-instrumented-tests.sh) — call
-the script directly to pass `--class <TestClass>` or `--skip-build`.
+`test:android` and `test:android:unit` call `scripts/run-instrumented-tests.sh`,
+which runs `expo prebuild` for the integration app and then Gradle from
+`apps/integration/android`. Call it directly for `--class <TestClass>`,
+`--skip-build` (skips the prebuild only) or `--unit-only`.
 
-### End-to-end locally
+Boot the emulator you want first. With no device attached the script boots
+the alphabetically first AVD (Android Virtual Device), which may be the wrong
+API level.
 
-The e2e app runs its in-app suite on a local simulator/emulator — **including
-iOS**. Locally you drive a **Release** build with the exact `maestro/e2e.yaml`
-flow CI runs on BrowserStack:
+The script runs the module's instrumented tests and then the JVM unit tests.
+It does not run the integration app's tests (`ServiceLifecycleTest`,
+`ShutdownPathTest`), which CI does run. Run those after a prebuild with:
 
 ```bash
-npm run e2e:ios          # or: npm run e2e:android — Release build + install onto a sim/emulator
-npm run e2e:test         # drive it with Maestro (maestro/e2e.yaml)
+cd apps/integration/android && ./gradlew :app:connectedDebugAndroidTest
 ```
 
-A Release build disables the dev menu / LogBox overlays and loads its embedded
-JS bundle (no Metro), so the local run needs no dev-build workarounds and matches
-what CI tests. An `expo run:ios` Release build signs with your Apple development
-team, so the embedded Node backend's keychain access works. (CI instead runs iOS
-e2e on real BrowserStack devices from an unsigned device archive — a device
-binary that can't run on a simulator regardless of signing, so don't try to run
-the BrowserStack artifact locally.)
+Filtering, report locations and reading logcat are in the
+[`android-instrumented-tests` skill](.claude/skills/android-instrumented-tests/SKILL.md).
 
-There is deliberately no dev-client e2e variant. A dev build's only advantage is
-fast JS reload, but nearly all of this module is native + nodejs-mobile code that
-needs a full rebuild on change anyway — so the dev-build path buys nothing here,
-and the Release build is the one worth testing.
+### iOS
 
-For writing and debugging Maestro flows see the bundled
+`npm run test:swift` runs `swift test` in `ios/` and needs no simulator.
+
+`npm run test:ios` runs `xcodebuild test` on the integration app. Prebuild the
+app first, which also installs its pods and adds the XCTest target:
+
+```bash
+cd apps/integration && npx expo prebuild --platform ios
+npm run test:ios
+```
+
+The script asks for a simulator named `iPhone 16` on the latest installed iOS.
+If you don't have one, run the `xcodebuild` command from
+`apps/integration/package.json` with a `-destination` that matches a simulator
+you do have (`xcrun simctl list devices available`).
+
+### End-to-end tests locally
+
+The e2e app runs the same suite on a local simulator or emulator as CI runs on
+BrowserStack, using the same flow, `maestro/e2e.yaml`:
+
+```bash
+npm run e2e:ios        # or e2e:android: Release build, installed on a simulator or emulator
+npm run e2e:test       # drive it with Maestro
+```
+
+Use a Release build. It has no developer menu or error overlays to get in
+Maestro's way, and it loads its bundled JS without Metro, so it behaves like
+the CI build. There is no dev-client variant of the e2e run: almost all of this
+module is native or Node code that needs a full rebuild after a change anyway,
+so fast JS reload gains nothing.
+
+On iOS, `expo run:ios` signs the build with your Apple development team, which
+the backend needs for Keychain access (the iOS store for secrets). The `.ipa`
+CI uploads to BrowserStack is an unsigned build for physical devices and
+cannot run on a simulator.
+
+The restart flows (`maestro/fgs-restart.yaml`, `maestro/rootkey-persistence.yaml`)
+run the same way: `maestro test maestro/<flow>.yaml`. To run `e2e.yaml` on AWS
+Device Farm with your own AWS credentials:
+
+```bash
+DEVICEFARM_PROJECT_ARN=arn:aws:devicefarm:us-west-2:<account>:project:<id> \
+  scripts/devicefarm/run.sh apps/e2e/android/app/build/outputs/apk/release/app-release.apk low-end
+```
+
+The e2e app imports this module through a symlink at
+`apps/e2e/node_modules/@comapeo/core-react-native` that points to the repo
+root, not through a tsconfig `paths` alias, which would make Metro load the
+module twice. `apps/e2e/scripts/link-local-module.js` creates the link; Metro
+runs it on start. `tsc` does not load Metro, so if typechecking the e2e app
+fails with `Cannot find module '@comapeo/core-react-native…'`, run
+`node apps/e2e/scripts/link-local-module.js` first.
+
+For writing and debugging flows, see the
 [`maestro-mobile-e2e` skill](.claude/skills/maestro-mobile-e2e/SKILL.md).
 
-### The native suites and the merge queue
+## Pull requests and commits
 
-Merges go through a required **merge queue**: a PR's required checks are
-evaluated on the queued merge commit before it lands, so the actual merged result
-is what gates the merge, and several PRs can land without each one re-running CI
-every time another merges.
+Pull requests are merged with a merge commit through a merge queue, which runs
+the required checks on the merged result before it lands. The fast checks run
+on every pull request; the heavy native suites and the device e2e run in the
+queue. To run the heavy suites on a pull request before queueing it, add the
+`run-e2e` label; [docs/TESTING.md](./docs/TESTING.md) explains when each suite
+runs ("When the heavy suites run") and how Dependabot and fork pull requests
+get their e2e run ("Secrets and the trust boundary").
 
-The **fast** suites (JVM unit tests, Swift package tests, lint) run on every PR.
-The **heavy** suites — Android instrumented, iOS integration + device build, and
-the BrowserStack e2e — are slow/paid, so by default they run only **in the merge
-queue**, not on every PR push: a plain PR gets cheap green checks and the real
-runs happen when the PR is queued. To run the heavy suites on a PR before queueing
-it (e.g. you touched device-facing code), add the **`run-e2e`** label or trigger
-the workflow manually. See [docs/TESTING.md §5](./docs/TESTING.md) for the full
-decision table.
-
-The BrowserStack e2e needs secrets, which GitHub withholds from Dependabot and
-fork PRs (so an untrusted dependency can't read them). Those PRs build but skip
-the device run until a maintainer reviews the diff — including the Socket.dev
-supply-chain report — and adds the **`safe-to-test`** label, which triggers the
-isolated [.github/workflows/e2e-trusted.yml](.github/workflows/e2e-trusted.yml).
-The label is removed after the run and on every new commit, so a Dependabot bump
-can never re-run secret-bearing CI without a fresh review.
-
-## Pull requests and commit conventions
-
-PRs are merged with a merge commit. The release notes are generated from merged
-PRs, so the **PR title** drives the changelog (not the individual commits).
-Titles must follow [Conventional Commits](https://www.conventionalcommits.org/)
-and are linted by
-[.github/workflows/pr-title.yml](.github/workflows/pr-title.yml):
+The release notes are built from merged pull requests, so the pull request
+title drives the changelog, not the individual commits. Titles must follow
+[Conventional Commits](https://www.conventionalcommits.org/), checked by
+`.github/workflows/pr-title.yml`:
 
 ```
 <type>(<optional scope>): <subject>
@@ -220,42 +201,51 @@ and are linted by
 Allowed types: `feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `chore`,
 `ci`, `build`. Use `chore(deps): …` for dependency bumps.
 
-The workflow reads the type/scope and applies one changelog label, which
-[.github/release.yml](.github/release.yml) groups into the release notes:
+The same workflow sets a changelog label from the title (the mapping is in
+its `label` job), and `.github/release.yml` groups the release notes by label:
+`feat` under Features, `fix` under Bug Fixes, a `deps` scope under
+Dependencies, and a `!` after the type or a `BREAKING CHANGE:` footer in the
+description under Breaking Changes. Don't set these labels by hand; edit the
+title instead. Add `skip-changelog` to leave a pull request out of the release
+notes.
 
-| Title                                                 | Changelog section |
-| ----------------------------------------------------- | ----------------- |
-| `feat: …`                                             | Features          |
-| `fix: …`                                              | Bug Fixes         |
-| `perf: …`                                             | Performance       |
-| `docs: …`                                             | Documentation     |
-| `refactor` / `test` / `chore` / `ci` / `build`        | Maintenance       |
-| any `…(deps): …`                                      | Dependencies      |
-| `feat!: …` or a `BREAKING CHANGE:` footer in the body | Breaking Changes  |
+## Dependency updates
 
-The label is derived from the title automatically — don't set the changelog
-labels by hand; editing the title updates them. Add the `skip-changelog` label
-to leave a PR out of the release notes entirely.
+Dependabot opens daily pull requests for the root and `backend/` projects. It
+waits three days after a release before proposing it, except for our own
+packages (`@comapeo`, `@digidem`, `@mapeo` and `rpc-reflector`), and leaves
+major versions to be done by hand. It does not touch `apps/`: the test apps'
+versions follow the Expo SDK and are updated with `npx expo install --fix`
+during an SDK upgrade.
 
-Dependency updates are opened by Dependabot ([.github/dependabot.yml](.github/dependabot.yml))
-with a 3-day cooldown, so nothing newer than 72 hours since publish is pulled in.
+When one of our own packages is published, its release workflow triggers
+`bump-first-party-deps.yml`, which opens a pull request updating the root and
+`backend/`. To start it by hand:
+
+```bash
+gh workflow run bump-first-party-deps.yml -f package=@comapeo/core
+```
+
+The workflow does not update `apps/e2e`. The e2e specs import `@comapeo/core`'s
+schema types and helpers, so after a `@comapeo/core` bump, set the same
+version in `apps/e2e/package.json` on the bump branch and run `npm install`
+there. CI rebuilds the backend bundle; no local rebuild is needed.
 
 ## Releases
 
-Releases are cut by the `release` workflow
-([.github/workflows/release.yml](.github/workflows/release.yml)), which wraps
+Releases are made by `.github/workflows/release.yml`, which wraps
 `optic-release-automation-action`:
 
-0. Run the [Sentry release smoke test](docs/sentry-release-smoke.md) — a
-   ~10-minute manual checklist plus the scripted API tripwire
-   (`scripts/sentry-tripwire.mjs`) that verify telemetry actually reaches
-   Sentry from a test build.
-1. Trigger the workflow manually (`workflow_dispatch`) and pick the semver bump
-   (`auto`, `patch`, `minor`, `major`, or a `pre*` prerelease). This opens a
-   release PR with the generated changelog.
-2. Merging that PR builds and publishes to npm. Publishing runs on macOS because
-   the tarball ships the per-addon iOS xcframeworks, which need Xcode tooling to
+1. Run the Sentry release smoke check ("Release smoke check" in
+   [docs/SENTRY.md](./docs/SENTRY.md)), which confirms that telemetry from a
+   test build reaches Sentry.
+2. Run the `release` workflow by hand and choose the version bump (`auto`,
+   `patch`, `minor`, `major`, or a `pre*` prerelease). It opens a release pull
+   request with the generated changelog.
+3. Merging that pull request builds and publishes to npm. Publishing runs on
+   macOS because the tarball includes the native addons' iOS xcframeworks
+   (Apple's multi-architecture library bundles), which only Xcode's tools can
    assemble.
 
-Prereleases publish under the `pre` npm tag from `-pre.` branches; stable
-releases publish under `latest` from `main`.
+Stable releases publish from `main` under the `latest` npm tag; prereleases
+publish under `pre`.
