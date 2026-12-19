@@ -207,11 +207,13 @@ the app or prompt the user for you. What a host app can do is:
 
 How it plays out differs by platform:
 
-- **Android.** A fatal error ends the background process that runs the backend,
-  so the state moves on from `ERROR` to `STOPPING` and `STOPPED`. The next
-  time one of your activities resumes, the module starts the service if it is
-  not running and reconnects to it. Sending the app to the background and
-  bringing it back is enough; the user does not have to close it.
+- **Android.** A fatal error ends the background process that runs the
+  backend, and Android restarts it within a few seconds. The module's `state`
+  does not reflect this: it usually moves on from `ERROR` to `STOPPED`, clearing
+  the error, and stays there, and your existing client is not set up again (any
+  event subscriptions it held went with the old backend). To recover, reload
+  your JavaScript, for example with `Updates.reloadAsync()`; the user does not
+  have to close the app.
 - **iOS.** The backend runs inside the app process, and Node.js can start only
   once per process. After a fatal error the backend calls `process.exit()`,
   which ends the app process, so your listener may not run before the app

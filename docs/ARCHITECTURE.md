@@ -357,11 +357,25 @@ intent and the backend boots in a new process. That covers a low-memory kill
 and a backend fatal error. It does not apply once the service has called
 `stopSelf()`.
 
+A backend fatal ends the process through libc `exit()` (Android records
+`EXIT_SELF`, status 1), so none of the service's teardown runs: no
+`onDestroy`, no Sentry flush. Android restarts the service about 1 s later.
+If each new process dies within about a minute, the delay grows to 4, 16, 64
+and 256 s; any activity pause or resume starts the service at once and resets
+it to 1 s. A backend that fails on every boot therefore loops with no limit of
+our own. In the background, a restart due more than about 60 s out is dropped
+when Android stops the idle app's service. In the main app process the state
+usually goes `ERROR` → `STOPPING` → `STOPPED`, clearing the error, and stays
+`STOPPED` although the restarted backend is running within 2 to 8 s and RPC
+calls work again.
+
 **Stopping.** Every `onDestroy` ends the process, because Node cannot be
 started in it again. The order is: send `shutdown`, wait up to 10 s for the
 Node thread to return, flush Sentry for up to 2 s, then
 `Process.killProcess`. The service stops itself when the Node thread returns,
-when starting fails, and on `ERROR` (below).
+when starting fails, and on `ERROR` (below). Nothing in production sends the
+`STOP` action; only the tests do. The notification has no Stop button and the
+module does nothing when the user swipes the app away.
 
 **Stopping itself on `ERROR`.** A service in `ERROR` whose Node is still
 running would hold its process, and the control socket, open for ever. So
@@ -375,6 +389,19 @@ does.
 processes share them. Only a starting `NodeJSService` deletes them, before
 Node binds. Shutdown never does: a process on its way out could otherwise
 delete sockets that its replacement has already created.
+
+**Known issues**, seen on a device and not yet fixed:
+
+- A `STOP` followed within milliseconds by a start intent reaches the same
+  service instance before `onDestroy`, and the process crashes with
+  `IllegalStateException: Cannot start NodeJS service from state STARTED`.
+  The backend gets no `shutdown` frame.
+- A start intent that arrives after `onDestroy` but before the process ends
+  creates a new service instance in the same process, which starts Node a
+  second time; nodejs-mobile aborts on an assertion.
+- The main app process reconnects its control client only when the activity
+  enters the foreground, so its state can stay `STOPPED` while a backend is
+  running.
 
 ## Timeouts
 
