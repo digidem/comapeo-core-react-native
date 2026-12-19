@@ -541,7 +541,6 @@ codebases.
 | # | Where | Default | Guards against | On expiry |
 |---|-------|---------|---------------|-----------|
 | 9 | `handleFatal` flush window | 100 ms | `error` frame not flushed before `process.exit(1)` | Hard exit |
-| 10 | `ServerHelper.listen` retry on `EADDRINUSE` | ~4 s (3 retries × 1 s) | Stale socket file blocking bind | Reject — caller surfaces ERROR with phase `listen-control` / `construct` |
 
 **Unbounded waits (with safety nets, not internal timeouts):**
 

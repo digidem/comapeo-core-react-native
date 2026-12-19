@@ -47,26 +47,13 @@ export class ServerHelper extends TypedEmitter {
    * @param {string} path
    */
   listen(path) {
-    let tries = 0;
     this.#state = "starting";
     return /** @type {Promise<void>} */ (
       new Promise((resolve, reject) => {
         /** @param {Error} error */
         const onError = (error) => {
-          if ("code" in error && error.code === "EADDRINUSE") {
-            if (tries++ > 3) {
-              this.#state = "closed";
-              reject(error);
-              return;
-            }
-            setTimeout(() => {
-              this.#server.close();
-              this.#server.listen(path);
-            }, 1000);
-          } else {
-            this.#state = "closed";
-            reject(error);
-          }
+          this.#state = "closed";
+          reject(error);
         };
         this.#server.once("error", onError);
         try {
