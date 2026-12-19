@@ -102,6 +102,14 @@ What each layer is actually for:
   [§3.1](#31-the-e2e-jobs) lists the jobs; [§7](#7-the-browserstack-e2e-end-to-end)
   covers the device run.
 
+The control-socket frames are defined once for tests, in
+[`test-support/protocol/`](../test-support/protocol/README.md): JSON fixtures
+of every frame in each direction and of the length-prefixed bytes on the
+socket. The backend tests (`npm run backend:test`), the Swift package tests
+(layer 2) and the JVM unit tests (layer 3) all read them, so a frame cannot
+change shape on one side without a test failing on the others. Add or change
+a frame in the fixtures first.
+
 ### 2.1 The two test apps
 
 Layers 3–7 run against an Expo app, but **not the same one** — and the two apps
