@@ -40,7 +40,6 @@ describe("notification permission wrappers", () => {
       getRootSpan: jest.fn(),
       spanToJSON: jest.fn(() => ({})),
       startSpan: jest.fn(),
-      isInitialized: () => false,
       captureException: jest.fn(),
     }));
     jest.doMock("@sentry/core", () => ({

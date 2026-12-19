@@ -57,7 +57,7 @@ function setup({ debug, diagnosticsEnabled = true, sentryInitialized = true }) {
   }));
 
   jest.doMock("@sentry/react-native", () => ({
-    isInitialized: () => sentryInitialized,
+    getClient: () => (sentryInitialized ? {} : undefined),
     getActiveSpan: () => null,
     startSpan,
     captureException,
@@ -139,5 +139,19 @@ describe("onRequestHook", () => {
 
     expect(startSpan).toHaveBeenCalledTimes(1);
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  test("debug=true + Sentry not initialised: records the metric, never starts a span", async () => {
+    const { capturedHook, startSpan, rpcClientMetric } = setup({
+      debug: true,
+      sentryInitialized: false,
+    });
+    const next = jest.fn(() => Promise.resolve("response"));
+    capturedHook()({ method: ["someMethod"] }, next);
+    await flushMicrotasks();
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(startSpan).not.toHaveBeenCalled();
+    expect(rpcClientMetric).toHaveBeenCalledTimes(1);
   });
 });

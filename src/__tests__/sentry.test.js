@@ -24,7 +24,7 @@ describe("initSentry", () => {
   let livePreferences;
   let configDsn;
   let configUserId;
-  let isInitializedFlag;
+  let client;
   let initSpy;
   let setUserSpy;
   let setTagSpy;
@@ -45,8 +45,11 @@ describe("initSentry", () => {
     livePreferences = { ...preferences };
     configDsn = "https://x@sentry.io/1";
     configUserId = undefined;
-    isInitializedFlag = false;
-    initSpy = jest.fn();
+    client = undefined;
+    // `Sentry.init` binds a client, which `Sentry.getClient()` then returns.
+    initSpy = jest.fn(() => {
+      client = { name: "ReactNativeClient" };
+    });
     setUserSpy = jest.fn();
     setTagSpy = jest.fn();
     setContextSpy = jest.fn();
@@ -99,7 +102,7 @@ describe("initSentry", () => {
 
     jest.doMock("@sentry/react-native", () => ({
       init: initSpy,
-      isInitialized: () => isInitializedFlag,
+      getClient: () => client,
       setUser: setUserSpy,
       getGlobalScope: () => globalScope,
       captureException: jest.fn(),
@@ -108,7 +111,6 @@ describe("initSentry", () => {
       setTag: jest.fn(),
       startSpan: jest.fn(),
       getActiveSpan: jest.fn(),
-      continueTrace: jest.fn(),
       logger: {
         trace: jest.fn(),
         debug: jest.fn(),
@@ -138,6 +140,15 @@ describe("initSentry", () => {
       },
     }));
   });
+
+  function errorStateIsCaptured() {
+    const { state } = require("../ComapeoCoreModule");
+    const [, onStateChange] = state.addListener.mock.calls.find(
+      ([event]) => event === "stateChange",
+    );
+    onStateChange("ERROR", { errorPhase: "starting", errorMessage: "boom" });
+    return require("@sentry/react-native").captureException.mock.calls.length > 0;
+  }
 
   test("skips Sentry.init when diagnosticsEnabled is false", () => {
     preferences.diagnosticsEnabled = false;
@@ -224,18 +235,18 @@ describe("initSentry", () => {
   });
 
   test("throws migration error when host called Sentry.init first", () => {
-    isInitializedFlag = true;
+    client = { name: "HostClient" };
     const { initSentry } = require("../sentry");
     expect(() => initSentry()).toThrow(/Sentry init/i);
     expect(() => initSentry()).toThrow(/initSentry/);
   });
 
-  test("migration error fires again on retry (isInitialized check precedes flag flip)", () => {
+  test("migration error fires again on retry (client check precedes flag flip)", () => {
     // Defensive: if a host catches the migration error and tries
     // again (e.g. after clearing whatever wrongly init'd Sentry),
     // they should still see the actionable migration message, not
     // the less-helpful "called twice" message.
-    isInitializedFlag = true;
+    client = { name: "HostClient" };
     const { initSentry } = require("../sentry");
     expect(() => initSentry()).toThrow(/initSentry/);
     expect(() => initSentry()).toThrow(/initSentry/);
@@ -250,6 +261,13 @@ describe("initSentry", () => {
     expect(initSpy).toHaveBeenCalledTimes(1);
   });
 
+  test("a second initSentry() in the same context keeps state capture on", () => {
+    const { initSentry } = require("../sentry");
+    initSentry();
+    initSentry();
+    expect(errorStateIsCaptured()).toBe(true);
+  });
+
   test("is idempotent across a JS-bundle reload (SDK + global marker survive, module state reset)", () => {
     const first = require("../sentry");
     first.initSentry();
@@ -259,11 +277,11 @@ describe("initSentry", () => {
     // our module-level state (`initialized`, `sentryReady`) is torn down
     // and rebuilt. The re-entry must NOT re-init or hit the migration
     // throw — it's our own prior init, not a host `Sentry.init`.
-    isInitializedFlag = true;
     jest.resetModules();
     const second = require("../sentry");
     expect(() => second.initSentry()).not.toThrow();
     expect(initSpy).toHaveBeenCalledTimes(1);
+    expect(errorStateIsCaptured()).toBe(true);
   });
 
   test("host integrations function is applied to the SDK defaults", () => {

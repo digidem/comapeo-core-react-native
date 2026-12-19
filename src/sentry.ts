@@ -28,6 +28,7 @@ import {
 } from "./ComapeoCoreModule.js";
 import type { ComapeoErrorInfo, ComapeoState } from "./ComapeoCore.types.js";
 import { SentryTags, SENTRY_OWNED_GLOBAL_KEY } from "./sentry-tags.js";
+import { sentryUp } from "./sentry-client.js";
 import { scrubEvent, scrubBreadcrumb, scrubLog } from "./sentry-scrub.js";
 import {
   BACKEND_MODULES,
@@ -239,7 +240,7 @@ let sentryReady = false;
 // whenever the JS bundle is torn down and re-created (dev reload, an
 // OTA update applying a new bundle), but a reload that leaves the live
 // Sentry SDK in place leaves this marker in place too — both live on
-// `globalThis`, so they share fate with `Sentry.isInitialized()`. That
+// `globalThis`, so they share fate with `Sentry.getClient()`. That
 // lets a post-reload re-entry tell "we already init'd Sentry" (benign,
 // idempotent) apart from "the host called `Sentry.init` directly"
 // (which has the SDK up but no marker → the migration error still
@@ -284,17 +285,7 @@ function markSentryOwned(): void {
  * - PII scrubber runs before any host `beforeSend`.
  */
 export function initSentry(options: InitSentryOptions = {}): void {
-  // `isInitialized` isn't on `@sentry/react-native`'s public type
-  // surface (it lives in `@sentry/core`'s utilities and is exposed
-  // through the namespace at runtime). Defensive accessor handles
-  // older SDK releases where the helper isn't wired through.
-  const maybeIsInitialized = (
-    Sentry as unknown as {
-      isInitialized?: () => boolean;
-    }
-  ).isInitialized;
-  const sdkInitialized =
-    typeof maybeIsInitialized === "function" && maybeIsInitialized();
+  const sdkInitialized = sentryUp();
 
   // Idempotent re-entry. Either `initSentry` already ran in this JS
   // context (a duplicate call, or a fast-refresh that re-ran the host
@@ -420,6 +411,12 @@ export function initSentry(options: InitSentryOptions = {}): void {
     globalScope.setTag("comapeo.rn.sha", COMAPEO_MODULE_GIT_SHA);
   }
   globalScope.setContext("comapeoBackend", BACKEND_MODULES);
+  // The SDK calls beforeSend for error events only; a scope processor also
+  // reaches transactions and every other event type.
+  globalScope.addEventProcessor((event) => {
+    scrubEvent(event as never);
+    return event;
+  });
   globalScope.addEventProcessor((event) => {
     event.modules = {
       ...event.modules,

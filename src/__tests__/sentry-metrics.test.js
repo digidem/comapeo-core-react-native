@@ -13,12 +13,12 @@
 
 describe("sentry-metrics", () => {
   let calls;
-  let isInitializedFlag;
+  let client;
   let prefs;
 
   beforeEach(() => {
     calls = [];
-    isInitializedFlag = true;
+    client = {};
     prefs = { diagnosticsEnabled: true, applicationUsageData: false };
 
     jest.resetModules();
@@ -29,7 +29,7 @@ describe("sentry-metrics", () => {
     jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
 
     jest.doMock("@sentry/react-native", () => ({
-      isInitialized: () => isInitializedFlag,
+      getClient: () => client,
       metrics: {
         distribution: recordCall,
         count: recordCall,
@@ -103,7 +103,7 @@ describe("sentry-metrics", () => {
   });
 
   test("all helpers no-op when Sentry is not initialized", () => {
-    isInitializedFlag = false;
+    client = undefined;
     const { rpcClientMetric, __metricsInternals } = require("../sentry-metrics");
     rpcClientMetric("read.doc", "ok", 1);
     __metricsInternals.count("comapeo.x", { method: "read.doc" });

@@ -21,6 +21,7 @@ import {
   readSentryPreferencesAtLaunch,
 } from "./ComapeoCoreModule.js";
 import type { SentryDeviceTags } from "./sentry.js";
+import { sentryUp } from "./sentry-client.js";
 import { isForbiddenMetric } from "./sentry-scrub.js";
 
 type MetricAttributes = Record<string, string | number | boolean>;
@@ -52,12 +53,6 @@ function deviceTags(): { device_class: string; os_major: string } {
     device_class: tags?.deviceClass ?? "unknown",
     os_major: tags?.osMajor ?? `${platformTag}.0`,
   };
-}
-
-function sentryUp(): boolean {
-  const isInitialized = (Sentry as unknown as { isInitialized?: () => boolean })
-    .isInitialized;
-  return typeof isInitialized !== "function" || isInitialized();
 }
 
 const metricsApi = (): {

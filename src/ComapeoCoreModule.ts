@@ -23,6 +23,7 @@ import * as Sentry from "@sentry/react-native";
 // the import is safe.
 import { getTraceData, startNewTrace } from "@sentry/core";
 import type { SentryInitConfig } from "./sentry.js";
+import { sentryUp } from "./sentry-client.js";
 import { rpcClientMetric, rpcStatusFor } from "./sentry-metrics.js";
 
 // `onRequestHook` request type derived from `createComapeoCoreClient` so
@@ -374,16 +375,6 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
   {
     timeout: RPC_TIMEOUT_MS,
     onRequestHook: (request, next) => {
-      // Sentry-not-initialised guard. `isInitialized` lives in `@sentry/core`
-      // and is reachable through the namespace at runtime but isn't on the
-      // public type surface — defensive accessor in case the helper isn't
-      // wired through in older SDK releases.
-      const isInitialized = (
-        Sentry as unknown as {
-          isInitialized?: () => boolean;
-        }
-      ).isInitialized;
-      const sentryUp = typeof isInitialized !== "function" || isInitialized();
       const method = request.method.join(".");
 
       // Metrics/tracing only — the hook never captures exceptions. An RPC
@@ -395,7 +386,7 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
         rpcClientMetric(method, status, performance.now() - start);
       };
 
-      if (!sentryUp || !debugTracingEnabled) {
+      if (!sentryUp() || !debugTracingEnabled) {
         const start = performance.now();
         const responsePromise = next(request);
         responsePromise
