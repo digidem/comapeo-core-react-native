@@ -47,7 +47,7 @@
         so a backed-up envelope is useless on any other device. The
         exclusion is defense-in-depth + UX.
 
-        See README "Configure for Android" for the full integration
+        See README "Android backup rules" for the full integration
         guide. A future Expo config plugin (issue tracked separately)
         will automate this for managed-Expo consumers.
     -->

@@ -54,7 +54,7 @@ final class SentryEventDecoderSpiTest: XCTestCase {
             event,
             "SentryEventDecoder.decodeEvent returned nil for a known-good payload. "
             + "If sentry-cocoa renamed or removed the SPI'd symbol, "
-            + "SentryNativeBridge.captureEventJson is broken — see plan-doc §5.7."
+            + "SentryNativeBridge.captureEventJson is broken — see docs/SENTRY.md."
         )
         XCTAssertEqual(event?.level, .error)
         XCTAssertEqual(event?.platform, "node")

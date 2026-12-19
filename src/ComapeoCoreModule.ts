@@ -219,7 +219,7 @@ const GRANTED_PERMISSION: NotificationPermissionResponse = {
  * The module exposes this so the host app can decide when (and whether) to
  * surface a rationale before requesting. The FGS notification is suppressed
  * on Android 13+ without this grant, which lets the system deprioritise or
- * kill the service — see `docs/ForegroundService.md`.
+ * kill the service — see README "Notification permission".
  *
  * Falls back to `granted` when the native module isn't available (test
  * contexts) so cross-platform host code never has to branch on platform.
@@ -235,7 +235,7 @@ export function getNotificationPermissionsAsync(): Promise<NotificationPermissio
  * Request the notification permission, showing the system dialog on
  * Android 13+ when the status is `undetermined`. The host app owns the
  * UX around this call (rationale, and the settings deep-link once
- * `canAskAgain` is `false`). See `docs/ForegroundService.md`.
+ * `canAskAgain` is `false`). See README "Notification permission".
  *
  * Falls back to `granted` when the native module isn't available (test
  * contexts).
@@ -252,7 +252,7 @@ export function requestNotificationPermissionsAsync(): Promise<NotificationPermi
  * at startup and whenever the app's language changes; the module persists
  * the last value, so the next cold start shows it from the first frame.
  * Omitted fields fall back to the module defaults; passing `{}` resets to
- * them. See `docs/ForegroundService.md`.
+ * them. See README "Notification wording".
  *
  * No-op on iOS and where the native module lacks the method (test
  * contexts), so host code never has to branch on platform.

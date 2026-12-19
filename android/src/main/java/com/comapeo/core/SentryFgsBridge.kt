@@ -279,7 +279,7 @@ object SentryFgsBridge {
 
     /**
      * `op = "boot.<phase>"` — sentry-java has no separate span.name; Discover
-     * renders span.name = op. Filter `op:boot.*`. Phase taxonomy: docs/ARCHITECTURE.md.
+     * renders span.name = op. Filter `op:boot.*`. Phase taxonomy: docs/SENTRY.md, "The boot trace".
      *
      * @param startElapsedRealtime backdate to this SystemClock.elapsedRealtime; `null` → now.
      */

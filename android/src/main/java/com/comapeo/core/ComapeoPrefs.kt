@@ -54,7 +54,7 @@ internal class ComapeoPrefs(
     /**
      * Write the toggle. Returns `true` when this flip re-enabled it
      * (off → on) — the caller must then reset the exit-telemetry anchors so
-     * exit records from the opted-out window are never reported (§9b.9).
+     * exit records from the opted-out window are never reported.
      */
     fun writeDiagnosticsEnabled(value: Boolean): Boolean {
         val reEnabled = value && !readDiagnosticsEnabled()

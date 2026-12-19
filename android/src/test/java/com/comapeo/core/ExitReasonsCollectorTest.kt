@@ -121,7 +121,7 @@ class ExitReasonsCollectorTest {
         assertEquals(now - 100_000 + 15_000, result.newLastSeenMs)
     }
 
-    // ── Toggle-cycle anchor reset (§9b.9) ──────────────────────────
+    // ── Toggle-cycle anchor reset ──────────────────────────────────
     //
     // A diagnostics / usage-data off → on flip resets the anchors to the
     // flip time, so exits recorded while the user had opted out are never

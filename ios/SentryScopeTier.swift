@@ -2,7 +2,7 @@ import Foundation
 import Sentry
 
 /// Trims the fields sentry-cocoa attaches to every event down to what each
-/// privacy tier promises (docs/sentry-integration-plan.md §9b.3 / §9b.4).
+/// privacy tier promises (docs/SENTRY.md, "Context trimming on native events").
 /// Mirror of Android's `TierScopeEventProcessor`.
 ///
 /// The diagnostic (default) tier keeps coarse hardware identity plus OS
@@ -77,7 +77,7 @@ enum SentryScopeTier {
             }
             event.context = context
         }
-        // §9b.4: boot transactions carry only phase timings at diagnostic.
+        // Boot transactions carry only phase timings at diagnostic.
         if !applicationUsageData,
            event.type == "transaction",
            event.transaction == "comapeo.boot" {

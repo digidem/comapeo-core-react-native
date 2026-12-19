@@ -15,9 +15,9 @@ import Security
 /// bytes; keychain encrypts transparently.
 ///
 /// Also holds the master-key cache (``loadMasterKey(rootKey:)`` /
-/// ``storeMasterKey(_:rootKey:)``) — same service and accessibility, but
+/// ``storeMasterKey(_:rootKeyFingerprint:)``) — same service and accessibility, but
 /// pure-cache semantics: derivable, disposable, never fatal
-/// (docs/master-key-cache-plan.md §6).
+/// (docs/KEY-STORAGE.md, "The master-key cache").
 final class RootKeyStore {
     enum RootKeyError: Error, LocalizedError {
         case interactionNotAllowed

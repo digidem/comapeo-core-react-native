@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
  * `expo-secure-store`. Used exactly once per device, on the first boot of a build
  * that owns [RootKeyStore]; after migration the native store takes precedence and
  * this decoder is never reached again (see
- * docs/root-key-storage-and-migration-plan.md §2).
+ * docs/KEY-STORAGE.md, "Loading the root key").
  *
  * The previous app wrote the rootkey as a hex string (`uint8ArrayToHex` of 16
  * random bytes — a 32-char string). `expo-secure-store` then encrypted that

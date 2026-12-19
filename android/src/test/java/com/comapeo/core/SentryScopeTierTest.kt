@@ -21,8 +21,8 @@ import java.util.TimeZone
 
 /**
  * Pure-function tests for [TierScopeEventProcessor] — the per-tier field
- * split from docs/sentry-integration-plan.md §9b.3 and the boot-transaction
- * slimming from §9b.4.
+ * split and the boot-transaction slimming (docs/SENTRY.md, "Context trimming
+ * on native events").
  */
 class SentryScopeTierTest {
 
@@ -234,7 +234,7 @@ class SentryScopeTierTest {
         assertNotNull(usage.process(event, Hint())!!.contexts.get("culture"))
     }
 
-    // ── Boot transaction slimming (§9b.4) ───────────────────────────
+    // ── Boot transaction slimming ───────────────────────────────────
 
     private fun bootTransaction(): SentryTransaction {
         val span = SentrySpan(

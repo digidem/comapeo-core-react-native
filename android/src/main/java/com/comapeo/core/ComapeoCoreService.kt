@@ -69,7 +69,7 @@ class ComapeoCoreService : Service() {
          * (see [onNodeStateChange]). Long enough that the normal teardown wins
          * when it can — backend error frame → `process.exit(1)` → `onComplete` →
          * `stopService` — and that the FGS-side `error-native` → `error` frame
-         * round-trip (~100ms–2s, ARCHITECTURE §5.7) reaches the main app process
+         * round-trip (~100ms–2s; docs/ARCHITECTURE.md, "Errors") reaches the main app process
          * for precise attribution before the kill. Short enough that a hung
          * process doesn't linger holding the runtime.
          */
@@ -391,7 +391,7 @@ class ComapeoCoreService : Service() {
         // the service. The host app is responsible for requesting the grant
         // (ComapeoCore.requestNotificationPermissionsAsync); here we only log
         // so a missing grant degrades gracefully instead of crashing. See
-        // docs/ForegroundService.md.
+        // README "Android foreground service".
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasPostNotificationsPermission(this)
         ) {
@@ -458,7 +458,7 @@ class ComapeoCoreService : Service() {
      * ERROR where the node thread is still alive — e.g. a startup-watchdog timeout
      * whose `error-native` frame was dropped — would otherwise pin the process
      * indefinitely, leaving the main app process parked at STARTING because the
-     * control socket never closes (the unbounded wait noted in ARCHITECTURE §5.7).
+     * control socket never closes (docs/ARCHITECTURE.md, "Android service lifecycle").
      *
      * We converge every ERROR to a dead process so recovery is uniform: the app
      * re-foregrounds (`ReactActivityLifecycleListener.onResume` → `USER_FOREGROUND`)

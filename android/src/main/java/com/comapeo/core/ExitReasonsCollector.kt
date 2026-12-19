@@ -55,7 +55,7 @@ internal data class AnchorSnapshot(
  * record newer than the per-process high-water timestamp — metrics, not
  * events, because the goal is aggregate statistics ("which OEMs kill our
  * process hardest"), not per-incident triage in the Issues UI. Attribute
- * taxonomy in `docs/sentry-integration.md`.
+ * taxonomy in `docs/SENTRY.md`, "App-exit telemetry".
  *
  * Two callers — main process ([ComapeoCoreApplicationLifecycleListener]) and
  * the FGS process ([ComapeoCoreService]) — each reporting its own process
