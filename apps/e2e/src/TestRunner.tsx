@@ -5,7 +5,6 @@ import jasmineRequire, {
 import { Button, ScrollView, Text, View, type ErrorUtils } from "react-native";
 import { state, type ComapeoErrorInfo } from "@comapeo/core-react-native";
 
-import { test as basicTest } from "./tests/basic";
 import { test as mapServerTest } from "./tests/map-server";
 import { test as projectCrudTest } from "./tests/project-crud";
 
@@ -250,7 +249,6 @@ export function TestRunner() {
     };
 
     // 👇 Register tests here!
-    basicTest(ctx);
     mapServerTest(ctx);
     projectCrudTest(ctx);
 

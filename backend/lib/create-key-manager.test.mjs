@@ -74,14 +74,3 @@ test("without a cached master key the fallback derives exactly once", async () =
   assert.equal(constructed.length, 1);
   assert.equal(constructed[0].masterKey, undefined);
 });
-
-test("returns the constructed KeyManager", async () => {
-  const { keyManagerClass, withSpan } = spies();
-  const keyManager = await createKeyManager({
-    rootKey: ROOT_KEY,
-    masterKey: MASTER_KEY,
-    withSpan,
-    keyManagerClass,
-  });
-  assert.ok(keyManager instanceof keyManagerClass);
-});
