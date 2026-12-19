@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -32,18 +32,20 @@ const EXIT_TIMEOUT_MS = 3000;
  *
  * @param {import('node:test').TestContext} t
  * @param {string[]} [flags] Extra argv, e.g. the `--sentry*` flags.
+ * @param {{ storageDir?: string, execArgv?: string[] }} [options]
  */
-async function spawnBackend(t, flags = []) {
+async function spawnBackend(t, flags = [], { storageDir, execArgv = [] } = {}) {
   const dir = await mkdtemp(join(tmpdir(), "comapeo-boot-"));
   const rpcSocketPath = join(dir, "rpc.sock");
   const controlSocketPath = join(dir, "control.sock");
   const child = spawn(
     process.execPath,
     [
+      ...execArgv,
       LOADER,
       rpcSocketPath,
       controlSocketPath,
-      join(dir, "storage"),
+      storageDir ?? join(dir, "storage"),
       "",
       "",
       ...flags,
@@ -68,6 +70,8 @@ async function spawnBackend(t, flags = []) {
     rpcSocketPath,
     controlSocketPath,
     output: () => output,
+    /** @param {NodeJS.Signals} name */
+    signal: (name) => child.kill(name),
     /**
      * Resolves with the exit code. Rejects if the backend is still running
      * after `EXIT_TIMEOUT_MS`.
@@ -97,9 +101,10 @@ async function spawnBackend(t, flags = []) {
  *
  * @param {import('node:test').TestContext} t
  * @param {string[]} [flags]
+ * @param {Parameters<typeof spawnBackend>[2]} [options]
  */
-async function bootBackend(t, flags) {
-  const backend = await spawnBackend(t, flags);
+async function bootBackend(t, flags, options) {
+  const backend = await spawnBackend(t, flags, options);
   await backend.control.frame("started");
   backend.control.send({
     type: "init",
@@ -283,4 +288,51 @@ test("fatal: the first of two failures is the one reported", async (t) => {
     errors.map(({ phase, message }) => ({ phase, message })),
     [{ phase: "a", message: "first" }],
   );
+});
+
+test("init: a malformed rootKey is reported as an init-phase error", async (t) => {
+  const backend = await spawnBackend(t);
+  await backend.control.frame("started");
+
+  backend.control.send({ type: "init", rootKey: 12345 });
+
+  const error = await backend.control.frame("error");
+  assert.equal(error.phase, "init");
+  assert.match(String(error.message), /rootKey/);
+  assert.equal(await backend.exit(), 1, backend.output());
+});
+
+test("construct: a storage path that is a file is reported as a construct-phase error", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "comapeo-construct-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const storageDir = join(dir, "not-a-dir");
+  await writeFile(storageDir, "");
+  const backend = await spawnBackend(t, [], { storageDir });
+  await backend.control.frame("started");
+
+  backend.control.send({
+    type: "init",
+    rootKey: randomBytes(16).toString("base64"),
+  });
+
+  const error = await backend.control.frame("error");
+  assert.equal(error.phase, "construct", String(error.message));
+  assert.ok(!backend.control.types().includes("ready"));
+  assert.equal(await backend.exit(), 1, backend.output());
+});
+
+test("runtime: an uncaught exception is reported as a runtime-phase error", async (t) => {
+  const throwOnSignal = `process.on("SIGUSR2", () => { throw new Error("thrown at runtime"); });`;
+  const backend = await bootBackend(t, [], {
+    execArgv: [
+      `--import=data:text/javascript,${encodeURIComponent(throwOnSignal)}`,
+    ],
+  });
+
+  backend.signal("SIGUSR2");
+
+  const error = await backend.control.frame("error");
+  assert.equal(error.phase, "runtime");
+  assert.equal(error.message, "thrown at runtime");
+  assert.equal(await backend.exit(), 1, backend.output());
 });
