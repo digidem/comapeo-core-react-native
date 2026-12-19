@@ -223,6 +223,19 @@ test("frames built in lib/ equal their fixtures", async (t) => {
   }
 });
 
+test("the master-key frame the backend sends is accepted back on an init frame", () => {
+  const { masterKey } = sentFrame("master-key");
+  const cachedInit = fixtures.nativeToNode.find(
+    (c) => c.sent && c.node.masterKeyHex,
+  );
+  assert.ok(cachedInit, "a sent init fixture carrying a master key");
+  assert.equal(
+    /** @type {Frame} */ (cachedInit.frame).masterKey,
+    masterKey,
+    "the init fixture carries the master-key fixture's key",
+  );
+});
+
 test("parseInit reads every init fixture as the fixture says", async (t) => {
   const initCases = fixtures.nativeToNode.filter(
     (c) => c.raw === undefined && typeOf(c) === "init",

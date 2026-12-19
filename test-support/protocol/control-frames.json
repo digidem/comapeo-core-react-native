@@ -64,6 +64,12 @@
       "acceptedKeyHex": null
     },
     {
+      "name": "master-key that is base64 of 33 bytes",
+      "frame": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
+      "decoded": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
+      "acceptedKeyHex": null
+    },
+    {
       "name": "master-key with characters outside the base64 alphabet",
       "frame": {"type":"master-key","masterKey":"*******************************************="},
       "decoded": {"type":"master-key","masterKey":"*******************************************="},
@@ -277,6 +283,11 @@
     {
       "name": "numeric type",
       "frame": { "type": 7 },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "null type",
+      "frame": { "type": null },
       "node": { "outcome": "ignored" }
     },
     {
