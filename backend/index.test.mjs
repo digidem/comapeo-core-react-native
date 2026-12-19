@@ -215,3 +215,48 @@ test("shutdown: replies stopping and exits 0", async (t) => {
   assert.equal(await backend.exit(), 0, backend.output());
   assert.equal(backend.control.types().at(-1), "stopping");
 });
+
+test("shutdown: exits with local peer discovery running", async (t) => {
+  const backend = await bootBackend(t);
+  const client = await connectRpc(t, backend.rpcSocketPath);
+  await client.startLocalPeerDiscoveryServer();
+
+  backend.control.send({ type: "shutdown" });
+
+  assert.equal(await backend.exit(), 0, backend.output());
+});
+
+test("shutdown: a second shutdown frame is ignored", async (t) => {
+  const backend = await bootBackend(t);
+
+  backend.control.send({ type: "shutdown" });
+  backend.control.send({ type: "shutdown" });
+
+  assert.equal(await backend.exit(), 0, backend.output());
+  assert.deepEqual(backend.control.types(), [
+    "started",
+    "master-key",
+    "ready",
+    "stopping",
+  ]);
+});
+
+test("shutdown: Sentry is flushed before the control socket closes", async (t) => {
+  const backend = await bootBackend(t, [
+    "--sentryDsn=https://public@sentry.invalid/1",
+  ]);
+
+  backend.control.send({ type: "shutdown" });
+
+  assert.equal(await backend.exit(), 0, backend.output());
+  const afterStopping = backend.control.frames.slice(
+    backend.control.types().indexOf("stopping") + 1,
+  );
+  const envelopes = afterStopping
+    .filter((frame) => frame.type === "sentry-envelope")
+    .map((frame) => Buffer.from(String(frame.data), "base64").toString());
+  assert.ok(
+    envelopes.some((e) => e.includes("comapeo.shutdown.phase_duration_ms")),
+    "shutdown phase metric reached the control client",
+  );
+});

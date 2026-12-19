@@ -19,6 +19,8 @@ import { observeSyncSessions } from "./lib/sync-observer.js";
 // when Sentry is off (the metrics layer never got its SDK).
 const MEMORY_SAMPLE_INTERVAL_MS = 60_000;
 
+const SHUTDOWN_FLUSH_TIMEOUT_MS = 500;
+
 // `KEEP_THESE_FROM_BACKEND` in `scripts/build-backend.ts` mirrors this
 // directory into the on-device bundle.
 const MIGRATIONS_FOLDER_PATH = fileURLToPath(
@@ -65,6 +67,8 @@ const initPromise = new Promise((resolve, reject) => {
   rejectInit = reject;
 });
 let initConsumed = false;
+/** @type {Promise<void> | undefined} */
+let shutdownPromise;
 /**
  * The connection `init` arrived on, so the `master-key` reply reaches only
  * the native side that owns the cache. On Android the main app process holds
@@ -112,38 +116,8 @@ const controlIpcServer = new SimpleRpcServer({
     }
     resolveInit({ rootKey: result.rootKey, masterKey: result.masterKey });
   },
-  shutdown: async () => {
-    // Broadcast BEFORE close: this only queues the frame, and close()
-    // flushes each client's stream before destroying its socket.
-    controlIpcServer.broadcast({ type: "stopping" });
-    // Each close is isolated so one failure can't leak the others.
-    /**
-     * @param {string} label
-     * @param {Promise<unknown>} p
-     */
-    const settle = (label, p) =>
-      Promise.resolve(p).catch((e) =>
-        console.error(`shutdown: ${label} close failed`, e),
-      );
-    // withSpan records each phase to `comapeo.shutdown.phase_duration_ms`
-    // even when traces are off, mirroring the boot phases.
-    await sentry.withSpan("shutdown.close-servers", () =>
-      Promise.all([
-        settle("control", controlIpcServer.close()),
-        settle("fastify", fastify.close()),
-        ...(comapeoRpcServer ? [settle("rpc", comapeoRpcServer.close())] : []),
-      ]),
-    );
-    if (comapeoManager) {
-      await sentry.withSpan("shutdown.close-manager", () =>
-        settle("manager", comapeoManager.close()),
-      );
-    }
-    if (mapServer) {
-      await sentry.withSpan("shutdown.close-map-server", () =>
-        settle("map-server", mapServer.close()),
-      );
-    }
+  shutdown: () => {
+    shutdownPromise ??= shutdown();
   },
   /**
    * Android-only attribution channel: FGS-local failures (rootkey load,
@@ -166,6 +140,37 @@ const controlIpcServer = new SimpleRpcServer({
     handleFatal(message.phase, err);
   },
 });
+
+/**
+ * Closes everything in order, so the process ends because nothing is left on
+ * the event loop. The control socket goes last: it is Sentry's transport.
+ */
+async function shutdown() {
+  controlIpcServer.broadcast({ type: "stopping" });
+  /**
+   * One failing step must not skip the rest.
+   *
+   * @param {string} name
+   * @param {() => unknown} fn
+   */
+  const step = (name, fn) =>
+    sentry
+      .withSpan(`shutdown.${name}`, async () => fn())
+      .catch((e) => console.error(`shutdown: ${name} failed`, e));
+  // RPC first, so no late call can start discovery again.
+  await step("close-rpc", () => comapeoRpcServer?.close());
+  // `MapeoManager.close()` leaves the discovery TCP server listening.
+  await step("stop-discovery", () =>
+    comapeoManager?.stopLocalPeerDiscoveryServer({ force: true }),
+  );
+  await step("close-fastify", () => fastify.close());
+  await step("close-manager", () => comapeoManager?.close());
+  await step("close-map-server", () => mapServer?.close());
+  await sentry.flush(SHUTDOWN_FLUSH_TIMEOUT_MS);
+  await controlIpcServer
+    .close()
+    .catch((e) => console.error("shutdown: close-control failed", e));
+}
 
 /**
  * Single exit handler for startup/runtime failures: tag the Sentry
