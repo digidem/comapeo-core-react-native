@@ -260,3 +260,13 @@ test("shutdown: Sentry is flushed before the control socket closes", async (t) =
     "shutdown phase metric reached the control client",
   );
 });
+
+test("control frame typed as an inherited Object property is ignored", async (t) => {
+  const backend = await bootBackend(t);
+
+  backend.control.send({ type: "valueOf" });
+  backend.control.send({ type: "shutdown" });
+
+  assert.equal(await backend.exit(), 0, backend.output());
+  assert.ok(!backend.control.types().includes("error"));
+});

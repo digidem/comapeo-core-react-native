@@ -90,7 +90,7 @@ export class SimpleRpcServer extends ServerHelper {
       typeof message !== "object" ||
       !("type" in message) ||
       typeof message.type !== "string" ||
-      !(message.type in this.#methods)
+      !Object.hasOwn(this.#methods, message.type)
     ) {
       // Log the routing field only, never the payload: the init frame
       // carries the rootKey, and this socket is where it travels.
