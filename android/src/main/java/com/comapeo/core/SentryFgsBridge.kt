@@ -225,7 +225,7 @@ object SentryFgsBridge {
         attributes: Map<String, String> = emptyMap(),
     ) {
         if (!initialized) return
-        // Device attributes + scrub live in the emitter; see docs/sentry-integration.md.
+        // Device attributes + scrub live in the emitter; see docs/SENTRY.md, "Metrics".
         SentryMetricEmit.count(name, attributes)
     }
 

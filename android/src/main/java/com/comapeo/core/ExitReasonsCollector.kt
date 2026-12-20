@@ -27,7 +27,7 @@ internal data class ExitRecord(
  * Decoded emission for one exit record: a `comapeo.app.exit` count of 1 with
  * these attributes, plus — when the OS supplied them — the footprint at death
  * as distributions (Explore cannot group by the numeric `rss_kb` / `pss_kb`
- * attributes; see docs/sentry-integration.md).
+ * attributes; see docs/SENTRY.md, "App-exit telemetry").
  */
 internal data class ExitReasonMetric(
     val attributes: Map<String, Any>,
