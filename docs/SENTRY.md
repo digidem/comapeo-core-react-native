@@ -164,6 +164,7 @@ how much they hold. `debug` is for a bounded investigation.
 | The boot trace, always sampled | diagnostic |
 | Metrics: RPC latency by status and device class, boot and shutdown phases, boot outcome, sync duration, backend heap and event-loop delay, storage-size bucket, transport errors, key storage, app exits | diagnostic |
 | `user.id` as a hash that changes every UTC month | diagnostic |
+| `method`, `backend_state` and `backend_state_changed` on an RPC call that timed out (see "RPC timeouts") | diagnostic |
 | `method` attribute on the RPC latency metrics | usage |
 | Sync peer-count and byte-volume buckets, and the sync-session transaction | usage |
 | Exact `alive_for_ms` / `backgrounded_for_ms` on Android exit metrics | usage |
@@ -390,6 +391,23 @@ Neither hook ever captures an error. A rejected RPC is often expected (not
 found, for example); whether to report it is the caller's decision. Both hooks
 record the latency metric on every call, with or without `debug`.
 
+### RPC timeouts
+
+When a call gets no answer within the client timeout (see
+[README](../README.md#comapeo-the-comapeo-core-client)), the client hook
+records `comapeo.rpc.client.duration_ms` with `status: timeout` and three more
+attributes: `method`, `backend_state` (the state JS saw when the call timed
+out) and `backend_state_changed` (whether the state changed while the call was
+pending). If the host app captures the `RPC_TIMEOUT` error, the `/sentry`
+`beforeSend` adds the same three as the tags `comapeo.rpc.method`,
+`comapeo.rpc.backend_state` and `comapeo.rpc.backend_state_changed`.
+
+These go at the diagnostic tier, even `method`. A timeout is a rare failure
+report: which call got no answer, and whether the backend was running. The
+error's stack holds only timer frames, so without the tag the event would not
+say which call failed. For someone who has not opted in to usage data this is
+the only place a method name is sent.
+
 ### The sync-session transaction (usage data)
 
 With usage data on, `backend/lib/sync-observer.js` opens a
@@ -418,9 +436,16 @@ combinations, so splitting a metric into a primary and a `.by_device` copy
 would double the volume and make "method by device class" impossible to
 query. `method` and the sync buckets are gated for privacy, not cost.
 
-Every RN and backend metric carries `platform`; duration metrics also carry
-`device_class` and `os_major`. The native SDKs add their own device and OS
-attributes to native metrics.
+Every metric carries `platform`, because without it a fleet figure cannot be
+tied to a kind of device. Every native metric also carries `device_class` and
+`os_major`: on Android all native metrics, in both processes, go through
+`SentryMetricEmit.kt`, and on iOS through `SentryNativeBridge.countMetric`.
+Both add the three attributes and run the metric scrub, so a call site cannot
+leave them out; an attribute set at the call site wins on a name clash. In RN
+and the backend only the latency metrics carry `device_class` and `os_major`:
+the RPC client and server metrics, boot phases, sync duration and event-loop
+delay. Count metrics, the heap gauge and shutdown phases carry `platform` only,
+so a query grouped by `device_class` leaves them out.
 
 | Family | Emitted by | Authoritative file |
 |---|---|---|
@@ -478,6 +503,10 @@ platforms emit a `comapeo.app.exit` count metric: a metric rather than an
 event because the goal is aggregate rates, and metrics raise no issues or
 regression alerts.
 
+Exits are reported by a later process, so `os_major` on an exit metric is the
+OS version at report time. An exit just before an OS update is tagged with the
+new version.
+
 ### Android: `ExitReasonsCollector.kt`
 
 - On API 30 and later, each process reads
@@ -505,6 +534,13 @@ regression alerts.
   process killer), memory figures and coarse duration buckets. Exact
   millisecond durations are added at the usage tier. The decoded strings are a
   dashboard contract; they live in `ExitReasonTags.kt`.
+- Two distributions, `comapeo.app.exit.rss_bytes` and
+  `comapeo.app.exit.pss_bytes`, carry the process's memory at death in bytes,
+  with the same attributes. The `rss_kb` and `pss_kb` attributes alone are
+  unreadable, because Explore cannot group by a numeric attribute (the same
+  reason the durations are bucketed strings). A zero from `ApplicationExitInfo`
+  means the figure was not measured, which happens for some reasons and some
+  manufacturers, so it is skipped rather than recorded.
 - Gaps: some manufacturer killers leave no record, some ROMs clear records on
   reboot, records are written asynchronously (a quick restart may not see the
   latest, and in a burst of kills one can be skipped), and every
