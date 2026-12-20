@@ -25,7 +25,7 @@ describe("notification permission wrappers", () => {
     jest.doMock("expo", () => ({
       NativeModule: class {},
       EventEmitter: class {},
-      requireNativeModule: () => nativeModule,
+      requireNativeModule: () => ({ addListener: jest.fn(), ...nativeModule }),
     }));
 
     // `ComapeoCoreModule` constructs the RPC client + Sentry tracing hook

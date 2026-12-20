@@ -800,6 +800,7 @@ this table.
 | `layer` | `rn` · `native` · `node` (Phase 3) | Same as `proc` |
 | `comapeo.phase` | `rootkey` · `node-runtime` · `starting-timeout` · `shutdown-timeout` · `self-terminate` · `node-runtime-unexpected` · `ipc` · `listen-control` · `init` · `construct` · `runtime` · `errorNativeForward` | Captured exceptions and timeout messages |
 | `comapeo.state` | `STOPPED` · `STARTING` · `STARTED` · `STOPPING` · `ERROR` | ERROR captureExceptions only |
+| `comapeo.rpc.method` · `comapeo.rpc.backend_state` · `comapeo.rpc.backend_state_changed` | method path (e.g. `$member.getMany`) · a `comapeo.state` value · `true` / `false` | An `RPC_TIMEOUT` error the host app captures; added in `beforeSend` |
 | `source` | `control-socket` · `rootkey-store` · `startNodeWithArguments` · `comapeo-core` (Phase 3) | Captured exceptions, narrows the origin within a phase |
 | `timeout` | `startup` · `shutdown` · `fgsStop` · `selfTerminate` · `errorNativeForward` · `waitForFile` · `connectRetry` | `captureMessage` events for timeout firings |
 | `boot.kind` | `user-foreground` · `system-restart` | On `comapeo.boot` transactions (Android FGS only). `user-foreground` when the activity lifecycle initiated the start (stamped `serviceStartTimeMs`); `system-restart` when Android brought the FGS back without an intent — no `boot.fgs-launch` span and the timeline starts at `NodeJSService.start()`. |
@@ -905,7 +906,7 @@ by `isForbiddenMetric`.
 
 | Metric | Type · unit | Attributes | Emitted by / when | What it tells us |
 |---|---|---|---|---|
-| `comapeo.rpc.client.duration_ms` | distribution · ms | `status`, `device_class`, `os_major`, `method` (usage-gated) | RN request hook — end-to-end client-observed RPC latency (IPC + serialize + handler + response delivery) | The primary UX-latency signal: how slow core operations feel end-to-end, which device classes are sluggish, and (usage tier) which methods are slowest. |
+| `comapeo.rpc.client.duration_ms` | distribution · ms | `status`, `device_class`, `os_major`, `method` (usage-gated, except on `status: timeout`, which always carries it); on `status: timeout` also `backend_state` (the JS-visible state when the call timed out) and `backend_state_changed` (whether it changed while the call was pending) | RN request hook — end-to-end client-observed RPC latency (IPC + serialize + handler + response delivery) | The primary UX-latency signal: how slow core operations feel end-to-end, which device classes are sluggish, and (usage tier) which methods are slowest. |
 | `comapeo.rpc.server.duration_ms` | distribution · ms | `status`, `device_class`, `os_major`, `method` (usage-gated) | Node request hook — server-side handler latency (pairs with the client metric to separate handler vs IPC) | Handler-only cost. Paired with the client metric it separates "the core operation is slow" from "IPC / serialization / JS-thread overhead". |
 | `comapeo.boot.phase_duration_ms` | distribution · ms | `phase`, `device_class`, `os_major` | Node — per boot phase | Where boot time goes (which phase dominates), per device class — the input to boot- and ANR-margin optimisation. |
 | `comapeo.boot.outcome` | count | `outcome` (`started`/`error`), `error_phase?` | Node — once per boot | Boot success-vs-failure rate and which phase fails — the backend reliability signal. |
