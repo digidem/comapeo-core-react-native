@@ -144,11 +144,15 @@ You do not need to wait for `STARTED` before calling it. Messages sent before
 the backend is ready are held and delivered once it connects.
 
 Every call times out after 30 seconds, counted from when you make the call. A
-call that gets no answer in that time rejects. This includes calls made while
-the backend is in `ERROR` or not running, and also long operations that wait on
-other devices, such as accepting an invite or leaving a project while a slow
-device is still syncing. For those, the work may still finish in the backend
-after your call has rejected.
+call that gets no answer in that time rejects with `RPC_TIMEOUT`. This includes
+calls made while the backend is in `ERROR` or not running, and also long
+operations that wait on other devices, such as accepting an invite or leaving a
+project while a slow device is still syncing. For those, the work may still
+finish in the backend after your call has rejected.
+
+The one exception is `project.$member.invite()`, which resolves only when the
+invitee responds and so has no timeout. If the backend dies while an invite is
+pending, that call never settles.
 
 ### `comapeoServicesClient`: app services
 

@@ -418,7 +418,7 @@ Every wait in the lifecycle is bounded by one of these.
 | iOS `stop(timeout:)` | 5 s from `applicationWillTerminate` (default 10 s) | `ERROR` with phase `shutdown-timeout` |
 | Backend `handleFatal` | 100 ms | `process.exit(1)` |
 | Backend `ServerHelper.listen` when the socket path is in use | one retry after 1 s | A second failure is fatal, with phase `runtime` |
-| RPC call, `RPC_TIMEOUT_MS` in `src/ComapeoCoreModule.ts` | 30 s from the call, so calls made during a cold start can wait for the boot | The call rejects |
+| RPC call, `RPC_TIMEOUT_MS` in `src/ComapeoCoreModule.ts` | 30 s from the call, so calls made during a cold start can wait for the boot; none for `$member.invite`, which waits for the invitee | The call rejects with `RPC_TIMEOUT` |
 
 Two waits have no timer of their own and rely on the ones above:
 
