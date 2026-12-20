@@ -138,7 +138,11 @@ carries `-node-<abi>-`.
 Targets are set in `scripts/lib/prebuilds.ts`: three Android ABIs
 (`armeabi-v7a`, `arm64-v8a`, `x86_64`) and two iOS slices (device `arm64` and
 `arm64` simulator). nodejs-mobile ships no x86_64 simulator slice, so the iOS
-simulator build does not run on Intel Macs.
+simulator build does not run on Intel Macs. `ios/ComapeoCore.podspec` excludes
+x86_64 from simulator builds on both the pod and the host app target. Release
+simulator builds compile every architecture, and without the exclusion
+CocoaPods finds no x86_64 slice to copy, copies nothing, and the build fails on
+a missing `NodeMobile.h`.
 
 An entry can set `skipAndroidArchs`. `crc-native` is left out of
 `armeabi-v7a`, because its C code reads unaligned memory, which crashes on
