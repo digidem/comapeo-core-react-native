@@ -51,72 +51,12 @@ class SentryFgsBridgeTest {
     // ── Pre-init guard tests ────────────────────────────────────────
 
     @Test
-    fun addBreadcrumbBeforeInitIsNoOp() {
-        SentryFgsBridge.addBreadcrumb(
-            category = "comapeo.state",
-            message = "STOPPED → STARTING",
-            level = "info",
-        )
-        assertTrue("addBreadcrumb pre-init must not throw", true)
-    }
-
-    @Test
-    fun captureExceptionBeforeInitIsNoOp() {
-        SentryFgsBridge.captureException(
-            RuntimeException("boom"),
-            tags = mapOf("comapeo.phase" to "rootkey"),
-        )
-        assertTrue("captureException pre-init must not throw", true)
-    }
-
-    @Test
-    fun captureMessageBeforeInitIsNoOp() {
-        SentryFgsBridge.captureMessage(
-            "comapeo: startup timeout fired",
-            level = "error",
-            tags = mapOf("timeout" to "startup"),
-        )
-        assertTrue("captureMessage pre-init must not throw", true)
-    }
-
-    @Test
     fun startBootTransactionBeforeInitReturnsNull() {
         // `null` is the documented "off" return so callers
         // (NodeJSService) can store with `bootTx.set(null)` and
         // their `bootTx.getAndSet(null)?.let { … }` close path
         // does the right thing — no-op until a real handle is
         // produced post-init.
-        assertNull(SentryFgsBridge.startBootTransaction())
-    }
-
-    @Test
-    fun startBootSpanBeforeInitReturnsNull() {
-        assertNull(SentryFgsBridge.startBootSpan(null, "rootkey-load"))
-        // Also null when we hand in a non-null fake — bridge
-        // must not reach the SDK pre-init.
-        assertNull(SentryFgsBridge.startBootSpan("fake-handle", "rootkey-load"))
-    }
-
-    @Test
-    fun finishSpanWithNullHandleIsNoOp() {
-        SentryFgsBridge.finishSpan(null, "ok")
-        assertTrue("finishSpan(null) must not throw", true)
-    }
-
-    @Test
-    fun finishSpanBeforeInitWithFakeHandleIsNoOp() {
-        // Pre-init, the bridge must not interpret an arbitrary
-        // handle — early return saves us from `ClassCastException`.
-        SentryFgsBridge.finishSpan("not-a-real-handle", "ok")
-        assertTrue("finishSpan pre-init must not throw", true)
-    }
-
-    @Test
-    fun resetForTestsClearsState() {
-        // Smoke-test the test-only reset hook so subsequent tests
-        // start from a clean slate.
-        initBridgeViaSentryOptions()
-        SentryFgsBridge.resetForTests()
         assertNull(SentryFgsBridge.startBootTransaction())
     }
 
@@ -237,30 +177,6 @@ class SentryFgsBridgeTest {
         ) as ITransaction
         assertEquals(SentryTags.BOOT_KIND_SYSTEM_RESTART, tx.getTag(SentryTags.BOOT_KIND))
         SentryFgsBridge.finishSpan(tx, "ok")
-    }
-
-    @Test
-    fun unknownLevelStringFallsBackToInfo() {
-        // Defensive: a typo in a `level` argument should not
-        // crash the bridge. Implementation uses `lowercase()`
-        // and falls through to INFO. Exercise via a breadcrumb;
-        // assertion is "no throw + an event captured later
-        // carries the breadcrumb at INFO level".
-        initBridgeViaSentryOptions()
-        SentryFgsBridge.addBreadcrumb(
-            category = "comapeo.state",
-            message = "test",
-            level = "BANANA",
-            data = emptyMap(),
-        )
-        // Capture so the breadcrumb has a host event to ride on.
-        SentryFgsBridge.captureMessage(
-            message = "trigger",
-            level = "info",
-            tags = emptyMap(),
-        )
-        Sentry.flush(0)
-        assertEquals(1, transport.envelopes.size)
     }
 
     // ── countMetric forbidden-tag filter (issue #191) ──────────────

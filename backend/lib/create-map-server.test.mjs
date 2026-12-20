@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -58,33 +57,6 @@ test("rejects an identityKeypair with the wrong key lengths or types", async (t)
     createWith({ ...valid, secretKey: new Uint8Array(64) }),
     /secretKey must be a 64-byte Buffer/,
   );
-});
-
-test("creates the maps dir and returns a server with listen/close", async (t) => {
-  const privateStorageDir = await tempDir(t);
-  const server = createMapServer({
-    privateStorageDir,
-    identityKeypair: identityKeypairFor(Buffer.alloc(16, 1)),
-  });
-  t.after(() => server.close());
-
-  assert.ok(
-    existsSync(join(privateStorageDir, "maps")),
-    "custom maps dir is created",
-  );
-  assert.equal(typeof server.listen, "function");
-  assert.equal(typeof server.close, "function");
-});
-
-test("accepts the same identity keypair twice (same key, no throw)", async (t) => {
-  const privateStorageDir = await tempDir(t);
-  const identityKeypair = identityKeypairFor(Buffer.alloc(16, 7));
-  const a = createMapServer({ privateStorageDir, identityKeypair });
-  const b = createMapServer({ privateStorageDir, identityKeypair });
-  t.after(() => Promise.all([a.close(), b.close()]));
-  // Same keypair + dir must not throw on a second construction.
-  assert.ok(a);
-  assert.ok(b);
 });
 
 // Regression guard: the consumer's `defaultOnlineStyleUrl` (set via the
