@@ -3,145 +3,139 @@ name: "native-addon-loading"
 description: >-
   Diagnose and fix native (C/C++) Node.js addon loading in this repo's embedded
   nodejs-mobile runtime — the rolled-up backend's `__loadAddon` helper,
-  Android `jniLibs/lib<name>__<version>.so` (bare-name dlopen from the APK mmap),
-  and iOS `<name>__<version>.xcframework` (Embed & Sign into the .app). Use when
-  a native module fails to load at runtime, when you see `dlopen`,
+  Android `jniLibs/lib<name>__<version>.so` (bare-name dlopen from inside the
+  APK), and iOS `<name>__<version>.xcframework` (Embed & Sign into the .app).
+  Use when a native module fails to load at runtime, when you see `dlopen`,
   `UnsatisfiedLinkError`, `cannot locate symbol`, `Library not loaded`,
-  `image not found`, `code signature`, a `p_align`/16 KB alignment APK reject,
-  or a prebuild-download/404 from `scripts/build-backend.ts`; or when touching
-  `sodium-native`, `better-sqlite3`, `crc-native`, `quickbit-native`,
-  `rabin-native`, `simdle-native`, `fs-native-extensions`, the rollup addon-loader
-  plugin, `jniLibs`, or `ios/Frameworks`.
+  `image not found`, `code signature`, a 16 KB alignment or "Android min-API
+  audit failed" build error, or a prebuild download 404 from
+  `scripts/build-backend.ts`; when bumping `@comapeo/core` or another backend
+  dependency that may bring in an addon; or when touching `sodium-native`,
+  `better-sqlite3`, `crc-native`, `quickbit-native`, `rabin-native`,
+  `simdle-native`, `fs-native-extensions`, `udx-native`, the rollup
+  addon-loader plugin, `scripts/lib/native-modules.ts`, `jniLibs`, or
+  `ios/Frameworks`.
 ---
 
-# Native addon loading (embedded nodejs-mobile)
+# Native addon loading
 
-The embedded Node backend can't load native addons the normal way: the `.node`
-files never ship, and the addon resolvers (`bindings`, `node-gyp-build`,
-`require.addon`) can't reach where the binaries actually live. The build
-**rewrites** every loader call at bundle time and ships the binaries through each
-platform's standard packaging. When something fails to load, the cause is almost
-always in that pipeline — not the addon's own code.
+How the pipeline works is in [docs/BUILD.md](../../../docs/BUILD.md) under
+"Native addons". In short: the bundle calls `__loadAddon(name, version)` in
+place of each addon loader, Android dlopens `lib<name>__<version>.so` by bare
+name from inside the APK, and iOS dlopens
+`$NATIVE_LIB_DIR/<name>__<version>.framework/<name>__<version>`. The addons
+that ship are those named in `NATIVE_MODULES` in
+`scripts/lib/native-modules.ts`; read the list there.
 
-## The seven native modules
+When an addon fails to load, the cause is almost always in that pipeline: a
+missing artifact, a version mismatch between bundle and binaries, an ABI
+mismatch, or an embedding gap. The prebuilt binaries themselves are rarely at
+fault.
 
-Source of truth: `scripts/lib/native-modules.ts`.
+## Diagnostic order
 
-| Module | N-API? |
-|---|---|
-| `better-sqlite3` | no (node-bindings, lazy on first `new Database()`) |
-| `crc-native`, `fs-native-extensions`, `quickbit-native`, `rabin-native`, `simdle-native`, `sodium-native` | yes |
+Run these from the repository root.
 
-`scripts/build-backend.ts` enumerates every concrete `(name, version)` pair from
-the backend's resolved `node_modules` (top-level **and** nested — a dep graph can
-carry two versions of the same addon) and emits one artifact per pair per
-platform. Versions come from the backend lockfile, never a hand-maintained list.
+1. **Has the backend been built?** `npm install` does not build it. Run
+   `npm run backend:build` (or `npm run setup`), and make sure it finished
+   without an error: a failed build can leave a new bundle beside the previous
+   build's binaries. Then check the artifact exists:
 
-## How loading actually works
+   ```sh
+   ls android/src/main/jniLibs/arm64-v8a/ | grep <name>
+   ls ios/Frameworks/ | grep <name>
+   ```
 
-`backend/rollup-plugins/rollup-plugin-addon-loader.js` replaces three patterns
-with `__loadAddon(name, version)`:
+2. **Do the bundle and the binaries agree?** The bundle is minified, so the
+   helper is renamed and its arguments use backticks. This prints the pairs
+   the bundle loads that have no binary, and the binaries it never loads:
 
-- `require('bindings')('foo.node')`  → `__loadAddon('<pkg>', '<ver>')`
-- `require('node-gyp-build')(__dirname)` → `__loadAddon('<pkg>', '<ver>')`
-- `require.addon('.', __filename)` → `__loadAddon('<pkg>', '<ver>')`
+   ```sh
+   diff \
+     <(grep -rhoE '\(`[a-z0-9-]+`,`[0-9]+\.[0-9]+\.[0-9]+`\)' android/src/main/assets/nodejs-project --include='*.mjs' \
+       | sed -E 's/^\(`([^`]+)`,`([^`]+)`\)$/\1__\2/' | sort -u) \
+     <(ls android/src/main/jniLibs/arm64-v8a | sed -E 's/^lib(.*)\.so$/\1/' | sort)
+   ```
 
-`name`/`version` come from the **package.json that owns the rewritten file**, so
-multi-version graphs get the right binary per importer. The key is
-`<name>__<version>` (double underscore — `@` is unvalidated in framework
-dir-names / Mach-O install names).
+   For iOS, use `ios/nodejs-project` and
+   `ls ios/Frameworks | sed -E 's/\.xcframework$//' | sort`. No output means
+   they match. On `armeabi-v7a` the only expected difference is `crc-native`
+   (see False leads).
 
-The `__loadAddon` helper is injected as each output bundle's banner:
+   A pair the bundle loads with no binary means either the build failed part
+   way (rebuild) or the addon is missing from `NATIVE_MODULES` (add it, and
+   make sure `digidem/<name>-nodejs-mobile` has a release for that version).
+   Run this check after every `@comapeo/core` or backend dependency bump: four
+   of the addons fall back to JS or are optional, so a missing one does not
+   fail any test.
 
-- **Android** (`androidAddonLoaderBanner`): `process.dlopen(mod, 'lib' + key + '.so')`
-  — a **bare filename, no path**. Bionic resolves it against the APK's
-  `lib/<abi>/` mmap region. This only works because `AndroidManifest.xml` has
-  `android:extractNativeLibs="false"` and `android/build.gradle` keeps libs
-  uncompressed/aligned (`packagingOptions.jniLibs.useLegacyPackaging = false`).
-  A **full-path** dlopen would *fail* — nothing is unpacked to disk.
-- **iOS** (`iosAddonLoaderBanner`): `process.dlopen(mod, NATIVE_LIB_DIR + '/' + key + '.framework/' + key)`.
-  `NATIVE_LIB_DIR` is set by Swift (`AppLifecycleDelegate.nodeService`'s
-  `nodeEntryPoint`) to `<App>.app/Frameworks` before `NodeMobileStartNode`.
-  Xcode's Embed & Sign phase populates that dir from the vendored xcframeworks.
+3. **Read the runtime error.** The dlopen message names the file it could not
+   load.
 
-## Where the artifacts live
+### Android
 
-| Platform | Artifact (generated by `scripts/build-backend.ts`) |
-|---|---|
-| Android | `android/src/main/jniLibs/<abi>/lib<name>__<version>.so` per ABI (`armeabi-v7a`, `arm64-v8a`, `x86_64`) |
-| iOS | `ios/Frameworks/<name>__<version>.xcframework` (device `ios-arm64` + fat sim slice), declared via `s.vendored_frameworks` glob in `ios/ComapeoCore.podspec` |
+Node's stdout and stderr go to logcat under the tag `Comapeo:NodeJS`; the
+module's Kotlin logs under `ComapeoCore`. The backend runs in the
+`<package>:ComapeoCore` process.
 
-Prebuilt binaries are downloaded by `build-backend.ts` from
-`digidem/<name>-nodejs-mobile` GitHub Releases. The xcframework wrap needs macOS
-Xcode tooling (`xcodebuild`, `lipo`, `install_name_tool`) and is skipped on Linux
-(Android CI).
+```sh
+adb logcat | grep -E 'ComapeoCore|Comapeo:NodeJS'
+```
 
-## Diagnostic order — check the pipeline, not the addon
+- `dlopen failed: library "lib<name>__<version>.so" not found`: the file is
+  not in the APK for this ABI. Rebuild the backend, check step 2, and check the
+  host's `reactNativeArchitectures` includes the device's ABI.
+- `cannot locate symbol` or `is for EM_AARCH64` (or another architecture): the
+  binary is for a different ABI than the device, for example an arm64 library
+  on an x86_64 emulator. `file android/src/main/jniLibs/<abi>/lib<name>__*.so`
+  shows what a binary was built for.
+- Build fails in the 16 KB alignment audit or with "Android min-API audit
+  failed": the prebuild was linked with the wrong page size, built for an API
+  level above 24, or uses RELR relocations. Fix it in
+  `digidem/<name>-nodejs-mobile` (the shared workflows are in
+  `digidem/nodejs-mobile-bare-prebuilds`), publish a new release, and rebuild.
+  Do not raise `minSdkVersion` to get round it.
+- `UnsatisfiedLinkError` from Kotlin is about the JNI bridge
+  (`libcomapeo-core-react-native.so`) or `libnode.so`, not an addon. Node loads
+  addons itself, and their failures appear as JS errors under
+  `Comapeo:NodeJS`.
 
-1. **Did the build run?** `npm install` alone does NOT build the backend. Run
-   `npm run backend:build` (or `npm run setup`). Then confirm the artifact exists:
-   - Android: `ls android/src/main/jniLibs/arm64-v8a/ | grep <name>`
-   - iOS: `ls ios/Frameworks/ | grep <name>`
-   A missing `lib<name>__<version>.so` / `<name>__<version>.xcframework` is the
-   most common cause.
-2. **Did the rewrite land in the bundle?** The rewrite is version-specific, so a
-   bundle/binary version skew breaks loading silently:
-   `grep -o "__loadAddon('[^']*', '[^']*')" android/src/main/assets/nodejs-project/index.mjs`
-   Every `(name, version)` printed must have a matching artifact on disk. If the
-   bundle asks for a version you didn't emit, rebuild the backend so both sides
-   agree.
-3. **Read the runtime error** (see per-platform sections). The Node side logs to
-   the addon failing — the dlopen message names the file it couldn't load.
+### iOS
 
-### Android symptoms
+- `Library not loaded` or `image not found`: the xcframework was not embedded,
+  or its install name is wrong. Check that
+  `ios/Frameworks/<name>__<version>.xcframework` exists, that the built
+  `<App>.app/Frameworks/` holds `<name>__<version>.framework/`, and that the
+  install name matches:
 
-- Node stderr (including dlopen failures) is redirected to logcat under tag
-  **`Comapeo:NodeJS`** (`android/src/main/cpp/log.cpp`). Kotlin logs under tag
-  **`ComapeoCore`**. The backend runs in the `<pkg>:ComapeoCore` process.
   ```sh
-  adb logcat -s Comapeo:NodeJS ComapeoCore
+  otool -D ios/Frameworks/<name>__<version>.xcframework/ios-arm64/<name>__<version>.framework/<name>__<version>
+  # expect @rpath/<name>__<version>.framework/<name>__<version>
   ```
-- `dlopen failed: library "lib<name>__<version>.so" not found` → the `.so` isn't
-  in `jniLibs/<abi>/` for that ABI, or you're on an ABI you didn't emit. Rebuild
-  the backend; confirm the emulator/device ABI matches.
-- `cannot locate symbol` / `is for EM_AARCH64` → ABI mismatch (e.g. an arm64
-  prebuild on an x86_64 emulator). Use a matching AVD or rebuild for the ABI.
-- APK install rejected on Android 15+ over `p_align` / 16 KB alignment → the
-  prebuild predates the 16 KB-page fix. Prebuilds must be built with a 16 KB
-  `max-page-size` and target **android-24** (newer NDK RELR relocations break on
-  Android < 9). The fix is in the `digidem/<name>-nodejs-mobile` prebuild
-  toolchain, not in this repo — re-fetch once a corrected prebuild is published.
-- `UnsatisfiedLinkError` on the **host** `.so` (not an addon): this is the
-  separate-process / RN-init issue, not addon loading — see `ComapeoProcessGuard.kt`.
 
-### iOS symptoms
+  The xcframeworks are only built on macOS; a tree built on Linux has an empty
+  `ios/Frameworks/`.
+- A path starting `undefined/` in the dlopen error: `NATIVE_LIB_DIR` was not
+  set. `ios/AppLifecycleDelegate.swift` sets it in `nodeEntryPoint`, before
+  Node starts.
+- `code signature invalid`: the framework was changed after Xcode signed it,
+  or was copied in by hand. Rebuild the app so Embed & Sign runs again.
 
-- `dlopen(...): Library not loaded` / `image not found` → the xcframework wasn't
-  embedded. Confirm `ios/Frameworks/<name>__<version>.xcframework` exists, the
-  podspec glob covers it, and Xcode's Embed & Sign phase ran (`<App>.app/Frameworks/`
-  should contain `<name>__<version>.framework/`). Verify rpath/embed with
-  `otool -L` on the app binary.
-- `code signature invalid` on a locally-built/ad-hoc artifact: signatures are
-  build/device-specific. The BrowserStack **device** archive is an unsigned
-  `arm64` *device* binary — it can't run on a simulator at all, regardless of
-  signing, so don't diagnose it as an addon problem. For a local iOS run build
-  with `expo run:ios` (signs with your Apple dev team, so the embedded backend's
-  keychain access works).
-- `NATIVE_LIB_DIR` unset → Swift didn't export it before `NodeMobileStartNode`;
-  the JS helper then dlopens against `undefined/...`.
+### Prebuild download fails during the build
 
-### Prebuild fetch failures (`build-backend.ts`)
+A 404 means no `digidem/<name>-nodejs-mobile` release exists for the version
+in the tree. Compare `npm ls <name> --prefix backend` with that repository's
+releases. Either publish the prebuild first or pin the addon to a released
+version through `overrides` in `backend/package.json` (the reasons for the
+existing pins are in `backend/README.md`).
 
-- A 404 / "no prebuild" download usually means a version skew (lockfile vs
-  package.json) requesting a release tag that isn't published on
-  `digidem/<name>-nodejs-mobile`. Check `npm ls <name> --prefix backend` against
-  the release tags; if you bumped an addon, the prebuild must be published first.
+## False leads
 
-## False leads (don't chase these)
-
-- **"The `.so`/addon is broken, rebuild the C code."** Almost never. The binaries
-  are prebuilt and known-good; the failure is a missing artifact, a version skew
-  between bundle and binary, an ABI mismatch, or an embed/signing gap.
-- **`UnsatisfiedLinkError` in `:ComapeoCore` = addon problem.** No — that's the
-  process-isolation / React-Native-init guard (`ComapeoProcessGuard.kt`), a
-  different subsystem.
+- **"The addon's C code is broken."** Almost never; see the causes above.
+- **`libcrc-native__*.so` missing on `armeabi-v7a`.** Deliberate:
+  `crc-native` crashes on 32-bit ARM, so it is skipped there
+  (`skipAndroidArchs`) and `crc-universal` uses its JS fallback.
+- **Grepping the bundle for `__loadAddon`.** It is renamed by the minifier;
+  use the command in step 2.
+- **A missing `.node` file or `binding.gyp` in `nodejs-project/`.** They are
+  not meant to be there. The rewrite means no addon resolver runs on device.

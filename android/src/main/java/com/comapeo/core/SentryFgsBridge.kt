@@ -225,7 +225,7 @@ object SentryFgsBridge {
         attributes: Map<String, String> = emptyMap(),
     ) {
         if (!initialized) return
-        // Device attributes + scrub live in the emitter; see docs/sentry-integration.md.
+        // Device attributes + scrub live in the emitter; see docs/SENTRY.md, "Metrics".
         SentryMetricEmit.count(name, attributes)
     }
 
@@ -269,7 +269,7 @@ object SentryFgsBridge {
 
     /**
      * `op = "boot.<phase>"` — sentry-java has no separate span.name; Discover
-     * renders span.name = op. Filter `op:boot.*`. Phase taxonomy: docs/ARCHITECTURE.md.
+     * renders span.name = op. Filter `op:boot.*`. Phase taxonomy: docs/SENTRY.md, "The boot trace".
      *
      * @param startElapsedRealtime backdate to this SystemClock.elapsedRealtime; `null` → now.
      */

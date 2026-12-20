@@ -1,13 +1,22 @@
-# CoMapeo Core React Native Testing App
+# CoMapeo Core React Native e2e app
 
-## Running tests locally
+A Release-build Expo app that runs the end-to-end suite on a device. Tapping
+"Run tests" runs the Jasmine specs in `src/tests/` inside the app against the
+real backend; Maestro flows in `../../maestro/` drive it and read the result.
 
-1. Run `npm backend:build` in the project _root_.
+To run it locally, from the repo root after `npm run setup`:
 
-2. Run `npm run android` or `npm run ios`
+```bash
+npm run e2e:ios        # or e2e:android: Release build, installed on a simulator or emulator
+npm run e2e:test       # run maestro/e2e.yaml against it
+```
 
-3. Press the `Run tests` button in the app.
+[CONTRIBUTING.md](../../CONTRIBUTING.md) ("End-to-end tests locally") has the
+details, and [docs/TESTING.md](../../docs/TESTING.md) covers how CI runs it.
 
 ## Notes for maintainers
 
-- `jasmine-core` dep must be pinned to v5 because v6 introduces changes that Metro + Hermes cannot handle out of the box.
+- `jasmine-core` is pinned to v5: v6 has changes that Metro and Hermes cannot
+  handle without extra configuration.
+- `patches/` holds `patch-package` fixes that let `@mapeo/mock-data` run under
+  Hermes; see [patches/README.md](./patches/README.md).

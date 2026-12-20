@@ -115,7 +115,7 @@ enum SentryNativeBridge {
     ///
     /// Injects the shared device attributes so a call site cannot forget
     /// them; call-site attributes win on a key collision. Rationale in
-    /// docs/sentry-integration.md.
+    /// docs/SENTRY.md, "Metrics".
     static func countMetric(_ key: String, value: UInt, attributes: [String: Any]) {
         let attributes = deviceAttributes.merging(attributes) { _, callSite in callSite }
         // Silently drop a metric carrying a forbidden name/attribute — an

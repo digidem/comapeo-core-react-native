@@ -9,7 +9,7 @@ import io.sentry.metrics.SentryMetricsParameters
  * The one path native metrics take to `Sentry.metrics()`: injects the shared
  * `platform` / `device_class` / `os_major` attributes and runs
  * [SentryMetricScrub], so a call site can forget neither. Call-site
- * attributes win on a key collision. Rationale in `docs/sentry-integration.md`.
+ * attributes win on a key collision. Rationale in `docs/SENTRY.md`, "Metrics".
  */
 internal object SentryMetricEmit {
     @Volatile

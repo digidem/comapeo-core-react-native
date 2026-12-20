@@ -1,30 +1,38 @@
 # @comapeo/core-react-native
 
-Embeds [CoMapeo Core](https://github.com/digidem/comapeo-core) in a React Native
-app. The core runs inside a bundled Node.js runtime (nodejs-mobile) in a
-background process; this package exposes an RPC client to talk to it, lifecycle
-and permission helpers, an offline map server, and an Expo config plugin that
-wires up the native build.
+Runs [CoMapeo Core](https://github.com/digidem/comapeo-core) inside a React
+Native app. The core runs in an embedded Node.js runtime: in a separate
+background process on Android, and on a thread inside the app process on iOS.
+This package gives you an RPC client for the core, a lifecycle observer,
+notification helpers for Android, an offline map server, and an Expo config
+plugin that applies the native setup.
 
-The package ships native code, so it does not run in Expo Go — you need a
-development build (or a bare project with the native changes applied).
+The package contains native code, so it does not work in Expo Go. Use a
+development build.
 
 ## Requirements
 
-- Expo SDK 56 (the package is built and tested against it).
-- `@sentry/react-native` is a peer dependency and must be installed. Sentry
-  stays inert at runtime unless you configure it (see [Sentry](#sentry)).
-- Node 24 to build the package from source.
+- Expo SDK 56. Building for iOS therefore needs Xcode 26.4 or later.
+- Android 7.0 (API 24) or later; iOS 16.4 or later.
+- A Kotlin `MainApplication` on Android. The config plugin refuses to run on a
+  Java one (see [Config plugin](#config-plugin)).
+- `@sentry/react-native` 8.x (8.13 or later), as a peer dependency. It must be
+  installed even if you do not use Sentry; it does nothing until you configure
+  it (see [Sentry](#sentry)).
+
+`@comapeo/ipc` lists `@comapeo/core` as a peer dependency, so npm installs it
+in your app. Your app uses it only for types: the copy that runs is bundled
+inside this package.
 
 ## Installation
 
 ### Expo project
 
-```
+```sh
 npx expo install @comapeo/core-react-native @sentry/react-native
 ```
 
-Add the config plugin in `app.json` / `app.config.js`:
+Add the config plugin to `app.json` or `app.config.js`:
 
 ```json
 {
@@ -34,236 +42,364 @@ Add the config plugin in `app.json` / `app.config.js`:
 }
 ```
 
-Then create a development build:
+Then build:
 
 ```sh
 npx expo prebuild
 npx expo run:android   # or: npx expo run:ios
 ```
 
-The plugin runs during `prebuild` and applies the required native config (see
-[Config plugin](#config-plugin)). Pass options as the second element of the
-plugin array.
+The plugin runs during `prebuild`. Its options are described under
+[Config plugin](#config-plugin).
 
 ### Bare React Native project
 
-First [install and configure `expo`
-modules](https://docs.expo.dev/bare/installing-expo-modules/), then:
+Install and configure [Expo modules](https://docs.expo.dev/bare/installing-expo-modules/)
+first, then:
 
-```
+```sh
 npm install @comapeo/core-react-native @sentry/react-native
-npx pod-install   # iOS
+npx pod-install
 ```
 
-The config plugin only runs under `expo prebuild`. If you don't use prebuild,
-apply its native changes by hand:
+The config plugin only runs under `expo prebuild`. Without prebuild you must
+make its changes by hand. `app.plugin.js` is short and is the reference for
+exact file contents and key names.
 
-- Allow cleartext HTTP to loopback only — an Android
-  `network-security-config` scoped to `127.0.0.1`/`localhost`, and the iOS
-  `NSAllowsLocalNetworking` ATS key. The map server runs as plain HTTP on
+Android:
+
+- In `MainApplication.onCreate`, straight after `super.onCreate()`, return
+  early in the backend process so React Native is not initialised there:
+
+  ```kotlin
+  if (com.comapeo.core.ComapeoProcessGuard.isBackendProcess(this)) {
+    return
+  }
+  ```
+
+  From Java the call is `ComapeoProcessGuard.INSTANCE.isBackendProcess(this)`.
+  Without this guard the background process runs full React Native start-up
+  before it can promote itself to a foreground service, and on a slow device
+  Android kills it for missing its start deadline.
+- Add a network security config that permits cleartext HTTP to `127.0.0.1` and
+  `localhost` only, and point `android:networkSecurityConfig` on
+  `<application>` at it. The map server and blob server run as plain HTTP on
   loopback, which release builds otherwise block.
-- Add the Sentry library-evolution Podfile hook
-  (`BUILD_LIBRARY_FOR_DISTRIBUTION = YES` for `Sentry*` pods) inside your
-  `post_install` block.
-- See [Android backup rules](#android-backup-rules) for a manifest-merger
-  conflict you may hit.
 
-## Usage
+iOS:
 
-The native module starts and supervises the embedded backend on its own — an
-Android foreground service, and the app lifecycle on iOS. You observe it through
-`state` and talk to it through `comapeo` once it has started.
+- In `Info.plist`, set `NSAppTransportSecurity` → `NSAllowsLocalNetworking`
+  to `true` (lets the app reach the loopback servers without opening plain HTTP
+  to the internet).
+- In `Info.plist`, set `NSLocalNetworkUsageDescription`. iOS blocks the
+  backend's connections to other devices on the local network without it, and
+  does so silently.
+- In the `post_install` block of your Podfile, set
+  `BUILD_LIBRARY_FOR_DISTRIBUTION = YES` for every pod target whose name starts
+  with `Sentry`. The module's Swift code calls Sentry APIs that Xcode 26 drops
+  otherwise.
 
-### `state` — lifecycle
+If you use Sentry, a default config or a custom online map style, also write
+the manifest meta-data, `Info.plist` keys and bundled file that the plugin
+would write for those options.
+
+On Android you may also hit a manifest-merger conflict over backup rules; see
+[Android backup rules](#android-backup-rules).
+
+## Using the API
+
+The module starts the backend by itself: on Android when an activity (a
+screen) of your app resumes, on iOS when the app first becomes active. There
+is no JS call to start, stop or restart it. You talk to it through `comapeo`
+and watch it through `state`.
 
 ```ts
-import { state } from "@comapeo/core-react-native";
-
-state.getState(); // "STOPPED" | "STARTING" | "STARTED" | "STOPPING" | "ERROR"
-
-const sub = state.addListener("stateChange", (next, error) => {
-  if (next === "STARTED") {
-    // RPC is safe to use.
-  }
-  if (next === "ERROR" && error) {
-    console.warn(error.errorPhase, error.errorMessage);
-  }
-});
-// sub.remove() when done
+import {
+  comapeo,
+  comapeoServicesClient,
+  state,
+  getNotificationPermissionsAsync,
+  requestNotificationPermissionsAsync,
+  setServiceNotification,
+} from "@comapeo/core-react-native";
 ```
 
-- `getState()` — current lifecycle state.
-- `getLastError()` — structured detail from the most recent `ERROR`, or `null`.
-- `"stateChange"` — fires on every transition; the second argument carries
-  `{ errorPhase, errorMessage }` on `ERROR`, otherwise `null`.
-- `"messageerror"` — fires (with an `Error`) when the backend sends a control
-  frame the native side can't parse. It does not change the lifecycle state;
-  useful for debugging only.
+These six names are the whole public API of the main entry point
+(`src/index.ts`), plus the types in `src/ComapeoCore.types.ts`. Sentry has its
+own entry point, `@comapeo/core-react-native/sentry`.
 
-On `ERROR` the native layer leaves the backend process in place — recovery is
-up to the app (restart the service, prompt the user, log a report).
+### `comapeo`: the CoMapeo Core client
 
-### `comapeo` — CoMapeo Core RPC
-
-`comapeo` is the [`@comapeo/ipc`](https://github.com/digidem/comapeo-core)
-client for CoMapeo Core (the `MapeoManager` API: projects, observations, sync,
-etc.).
-
-You don't have to wait for `STARTED` to call it. Calls made before the backend
-is ready are buffered and resolve once it starts. Every call has a 30s timeout,
-so a call that gets no answer — the backend failed to boot, hit `ERROR`, or the
-process isn't running — rejects with `RPC_TIMEOUT` rather than hanging. The one
-exception is `project.$member.invite()`, which resolves only when the invitee
-responds and so has no timeout: if the backend dies while an invite is pending,
-that call never settles. On `ERROR` the backend is not restarted automatically;
-observe `state` and recover as appropriate.
+`comapeo` is a client for CoMapeo Core's `MapeoManager` API (projects,
+observations, invites, sync), created with
+[`@comapeo/ipc`](https://github.com/digidem/comapeo-ipc). See CoMapeo Core's
+documentation for the methods.
 
 ```ts
-import { comapeo } from "@comapeo/core-react-native";
-
 const projectId = await comapeo.createProject({ name: "My project" });
 const project = await comapeo.getProject(projectId);
 ```
 
-See the CoMapeo Core / `@comapeo/ipc` documentation for the full method surface.
+You do not need to wait for `STARTED` before calling it. Messages sent before
+the backend is ready are held and delivered once it connects.
 
-### `comapeoServicesClient` — app services
+Every call times out after 30 seconds, counted from when you make the call. A
+call that gets no answer in that time rejects with `RPC_TIMEOUT`. This includes
+calls made while the backend is in `ERROR` or not running, and also long
+operations that wait on other devices, such as accepting an invite or leaving a
+project while a slow device is still syncing. For those, the work may still
+finish in the backend after your call has rejected.
 
-RPC client for services the app provides to the backend. Today its only member
-is the map server:
+The one exception is `project.$member.invite()`, which resolves only when the
+invitee responds and so has no timeout. If the backend dies while an invite is
+pending, that call never settles.
+
+### `comapeoServicesClient`: app services
+
+A second client for services the backend provides to the app. Today it has one
+member, the map server (see [Map server](#map-server)):
 
 ```ts
-import { comapeoServicesClient } from "@comapeo/core-react-native";
-
 const baseUrl = await comapeoServicesClient.mapServer.getBaseUrl();
-// → http://127.0.0.1:<port>
+// "http://127.0.0.1:<port>"
 ```
 
-### Notification permission (Android 13+)
-
-The foreground service posts an ongoing notification. On Android 13+ (API 33)
-posting it needs the runtime `POST_NOTIFICATIONS` grant; without it the system
-suppresses the notification and may deprioritise the service. The module
-declares the permission and exposes check/request helpers so you don't have to
-add `expo-notifications` for this alone:
+### `state`: lifecycle
 
 ```ts
-import {
-  getNotificationPermissionsAsync,
-  requestNotificationPermissionsAsync,
-} from "@comapeo/core-react-native";
+state.getState(); // "STOPPED" | "STARTING" | "STARTED" | "STOPPING" | "ERROR"
 
+const sub = state.addListener("stateChange", (next, error) => {
+  if (next === "ERROR") {
+    // error is { errorPhase, errorMessage }, or null if the detail is missing
+  }
+});
+sub.remove(); // when done
+```
+
+`STARTED` means the backend has built `MapeoManager` and RPC calls will be
+answered. `STARTING` covers everything before that. On first launch this
+includes deriving keys from the root key, which can take several seconds on a
+low-end device.
+
+On `ERROR`, `errorPhase` is a short tag for where it failed (a backend boot
+step such as `init`, or a native one such as `rootkey`) and `errorMessage` is
+for developer logs, not for showing to users. The full list of phases is in
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md#errors).
+
+`state.getLastError()` returns the same detail, but the native side clears it
+once the state moves on, so keep what the event gave you if you need it later.
+
+`state.addListener("messageerror", (err) => …)` fires when the native side
+receives a control message it cannot parse. It does not change the state and
+is useful only for debugging.
+
+### Recovering from `ERROR`
+
+There is no JS API to restart the backend, and the module does not relaunch
+the app or prompt the user for you. What a host app can do is:
+
+1. Record the error. If you use [`initSentry`](#sentry), the module already
+   reports every `ERROR` to Sentry; otherwise log `errorPhase` and
+   `errorMessage` yourself.
+2. Ask the user to close and reopen the app, with a message in your own words.
+   Relaunching the app starts a new backend.
+3. If the same error comes back on every launch (a root key that cannot be
+   read, for example), relaunching will not fix it. Count failures across
+   launches and, after a few, show a screen that tells the user to contact
+   support, rather than asking them to relaunch again.
+
+How it plays out differs by platform:
+
+- **Android.** A fatal error ends the background process that runs the
+  backend, and Android restarts it within a few seconds. The module's `state`
+  does not reflect this: it usually moves on from `ERROR` to `STOPPED`, clearing
+  the error, and stays there, and your existing client is not set up again (any
+  event subscriptions it held went with the old backend). To recover, reload
+  your JavaScript, for example with `Updates.reloadAsync()`; the user does not
+  have to close the app.
+- **iOS.** The backend runs inside the app process, and Node.js can start only
+  once per process. After a fatal error the backend calls `process.exit()`,
+  which ends the app process, so your listener may not run before the app
+  closes. The backend comes back when the user opens the app again.
+
+A JavaScript-only reload (`Updates.reloadAsync()` from `expo-updates`, or a
+development reload) does not start a stopped backend on either platform. On
+Android it reconnects to the service if one is running; on iOS the backend
+thread carries on as before.
+
+For how the service and its process are torn down, see
+["Android service lifecycle"](docs/ARCHITECTURE.md#android-service-lifecycle)
+in `docs/ARCHITECTURE.md`.
+
+## Android foreground service
+
+On Android the backend runs in a separate process, `:ComapeoCore`, as a
+foreground service: a background service that Android keeps running while it
+shows an ongoing notification. This is what lets sync carry on when the app is
+in the background.
+
+The module's own manifest declares the service and its permissions, and they
+merge into your app automatically. The service type is `connectedDevice`,
+which Android intends for exchanging data with nearby devices, including over
+a local network. Your app needs to do three things:
+
+1. **Google Play declaration.** Apps published on Google Play must complete
+   the foreground service declaration for the `connectedDevice` type in the
+   Play Console.
+2. **Notification permission.** Ask for it at a time that suits your app (see
+   below).
+3. **Notification wording.** Set it in the user's language (see below).
+
+On Android 14 and later a `connectedDevice` service also needs one of a set of
+prerequisite permissions. The module declares `CHANGE_WIFI_MULTICAST_STATE`,
+which is granted at install, so nothing is needed from you or the user.
+
+### Notification permission
+
+On Android 13 (API 33) and later, showing a notification needs the runtime
+`POST_NOTIFICATIONS` permission. The module declares it and gives you helpers
+to check and request it, so you do not need `expo-notifications` just for this:
+
+```ts
 const current = await getNotificationPermissionsAsync();
 if (!current.granted && current.canAskAgain) {
-  await requestNotificationPermissionsAsync();
+  const result = await requestNotificationPermissionsAsync();
+  if (!result.granted && !result.canAskAgain) {
+    // The user chose "Don't ask again": explain why and link to app settings.
+  }
 }
 ```
 
-Both resolve an expo-style `PermissionResponse`
-(`{ status, granted, canAskAgain, expires }`), interchangeable with
-`expo-camera`, `expo-location`, etc. On Android < 13 and on iOS they resolve as
-`granted` without a dialog, so you can call them unconditionally.
+Both resolve an Expo-style `PermissionResponse`
+(`{ status, granted, canAskAgain, expires }`), the same shape as
+`expo-camera` or `expo-location`. On Android 12 and earlier, and on iOS, they
+resolve as granted without showing anything, so you can call them on every
+platform.
 
-The module never prompts on its own — you decide when to ask and own the
-rationale and the "open settings" fallback once `canAskAgain` is `false`.
-Starting the service does not require the grant: if it's missing, the service
-still starts (without a visible notification). If you already request
-`POST_NOTIFICATIONS` via `expo-notifications`, you don't need these helpers. See
-[`docs/ForegroundService.md`](docs/ForegroundService.md) for the rationale.
+The module never asks on its own: when to ask, the explanation, and the link to
+settings are yours. The service starts whether or not the permission is
+granted. Without it, Android does not show the notification in the
+notification drawer; the app still appears in the system's list of running
+apps. If your app already requests `POST_NOTIFICATIONS` through another
+library, you do not need these helpers.
 
-### Foreground-service notification wording (Android)
+### Notification wording
 
-The ongoing notification tells the user the backend is still running. Its
-title and body are yours to set, and translate, from JS:
+The notification tells the user that the app is still running in the
+background so sync can continue. Set its title and body from JS, in the user's
+in-app language:
 
 ```ts
-import { setServiceNotification } from "@comapeo/core-react-native";
-
 await setServiceNotification({
   title: t("backgroundSync.title"),
   body: t("backgroundSync.body"),
 });
 ```
 
-Call it at startup and whenever the in-app language changes. The module
-persists the last value, so the next cold start shows it before JS runs. A
-field you omit falls back to the module's default ("Running in the background"
-/ "Sync with connected devices continues in the background", shipped in
-English, Spanish and Portuguese by system locale). The notification channel's
-name and description appear in system Settings, which the phone renders in its
-system language, so the module owns those and translates them the same way.
-The notification is silent, has no actions and, on Android 8 and later, never
-badges the app icon; on iOS the call is a no-op.
+Call it at start-up and whenever the user changes the app's language. The
+module saves the last value, so the notification shows it on the next cold
+start before your JS runs. An omitted or blank field falls back to the
+module's default ("Running in the background" / "Sync with connected devices
+continues in the background"), which ships in English, Spanish and Portuguese
+and follows the phone's language. On iOS the call does nothing.
 
-## Map Server
+The notification is silent and low-priority, has no actions, never adds a badge
+to the app icon, and opens the app when tapped. Its channel's name and
+description appear in the system settings, which Android shows in the phone's
+language, so the module sets those itself from the same three translations.
 
-The backend runs an offline-capable map server
-([`@comapeo/map-server`](https://www.npmjs.com/package/@comapeo/map-server))
-over loopback HTTP. Point a renderer such as [MapLibre](https://maplibre.org/)
-at the local URL to draw background maps, including offline.
+### What the user can do
+
+On Android 13 and later the user can stop the app from the system's list of
+running apps. This ends both processes without any callback to the app. The
+backend starts again the next time the user opens the app.
+
+## Map server
+
+The backend runs [`@comapeo/map-server`](https://www.npmjs.com/package/@comapeo/map-server)
+over HTTP on loopback. Point a renderer such as [MapLibre](https://maplibre.org/)
+at it to draw background maps, offline included:
 
 ```ts
 const baseUrl = await comapeoServicesClient.mapServer.getBaseUrl();
-const styleUrl = `${baseUrl}/maps/fallback/style.json`;
+const styleUrl = `${baseUrl}/maps/default/style.json`;
 ```
 
-Three map IDs are served under `/maps/<id>/…`:
+It serves three maps under `/maps/<id>/`:
 
-- `fallback` — a small offline map bundled with the module
-  (`@comapeo/fallback-smp`); always available.
-- `default` — redirects to the configured online style (see
-  `defaultOnlineStyleUrl`), so it needs a network connection.
-- `custom` — an offline `.smp` imported through the app; returns 404 until one
-  is added.
+- `custom`: an offline map (`.smp` file) the app has uploaded to the server.
+  Not found until one is uploaded.
+- `fallback`: a small offline map bundled with the module. Always available.
+- `default`: redirects to the custom map if there is one, otherwise to the
+  online style set by [`defaultOnlineStyleUrl`](#defaultonlinestyleurl) if it
+  can be reached, otherwise to the fallback map.
+
+See the map server's README for uploading and removing the custom map.
 
 ## Config plugin
 
-Register the plugin and pass options as the second array element:
+Pass options as the second element of the plugin entry:
 
 ```js
 // app.config.js
 export default {
   expo: {
     plugins: [
-      ["@comapeo/core-react-native", {
-        defaultConfig: "./assets/categories.comapeocat",
-        defaultOnlineStyleUrl: "https://example.com/style.json",
-      }],
+      [
+        "@comapeo/core-react-native",
+        {
+          defaultConfig: "./assets/categories.comapeocat",
+          defaultOnlineStyleUrl: "https://example.com/style.json",
+        },
+      ],
     ],
   },
 };
 ```
 
-Options are baked in at `prebuild`, so changing any of them requires a new
-prebuild and build. Regardless of options, the plugin always adds the
-loopback-only cleartext exception (so the map server is reachable), the iOS
-local-network usage description (so peer sync works — see
-[`localNetworkPermission`](#localnetworkpermission)), and, on iOS, the Sentry
-library-evolution Podfile hook.
+Options are written into the native projects at `prebuild`, so a change needs a
+new prebuild and build. Whatever the options, the plugin always:
+
+- adds the `MainApplication` guard that keeps React Native out of the backend
+  process, and fails prebuild if `MainApplication` is not Kotlin or has no
+  `super.onCreate()` call to anchor it to;
+- sets `android:networkSecurityConfig` to a config that allows cleartext HTTP
+  to `127.0.0.1` and `localhost` only, and sets `NSAllowsLocalNetworking` on
+  iOS;
+- sets `NSLocalNetworkUsageDescription` on iOS (see
+  [`localNetworkPermission`](#localnetworkpermission));
+- adds the Sentry hook to the iOS Podfile's `post_install` block.
+
+The plugin owns `android:networkSecurityConfig`. When a network security config
+is present, Android ignores `android:usesCleartextTraffic`, so cleartext HTTP to
+any host other than loopback is blocked. If another plugin in your app also
+sets a network security config, one will overwrite the other, depending on
+plugin order.
 
 ### `defaultConfig`
 
-Path to a `.comapeocat` file bundled into the app and applied to every project
-created without an explicit config. The path is resolved relative to your
-project root. Omit it and new projects start with no presets/categories. Use
-[`@comapeo/default-categories`](https://www.npmjs.com/package/@comapeo/default-categories)
-(or your own build) as the source — this module does not ship one.
+Path to a `.comapeocat` file, absolute or relative to your project root. It is
+bundled into the app and applied to every new project created without an
+explicit config. Without it, new projects start with no categories. The module
+does not ship one; [`@comapeo/default-categories`](https://www.npmjs.com/package/@comapeo/default-categories)
+is one source. Prebuild fails if the file does not exist.
 
-If you set `defaultConfig` and later remove it, run a clean prebuild
-(`expo prebuild --clean`) so the stale file is dropped from the iOS project; a
-non-clean prebuild leaves the reference behind.
+If you later remove `defaultConfig`, run `npx expo prebuild --clean`. A normal
+prebuild leaves a reference to the missing file in the iOS project and the
+build fails.
 
 ### `defaultOnlineStyleUrl`
 
-The online map style used as a fallback when no offline map is available. Must
-be an `http(s)` URL. Defaults to MapLibre's demo tiles
-(`https://demotiles.maplibre.org/style.json`).
+The online map style the `default` map falls back to when there is no custom
+map. Must be an `http` or `https` URL; prebuild fails otherwise. Defaults to
+MapLibre's demo style (`https://demotiles.maplibre.org/style.json`).
 
 ### `localNetworkPermission`
 
-The iOS Local Network usage description shown when the app first connects to
-peers on the local network for sync. Defaults to a generic string. Override it
-to localise or reword the prompt:
+The text of the iOS Local Network prompt, shown when the app first connects to
+other devices on the local network to sync. Defaults to a generic English
+sentence. Set it here to reword or translate it:
 
 ```js
 ["@comapeo/core-react-native", {
@@ -271,46 +407,57 @@ to localise or reword the prompt:
 }];
 ```
 
-The plugin owns the `NSLocalNetworkUsageDescription` key, so set the wording here
-rather than in your own Info.plist or it will be overwritten. mDNS/Bonjour
-discovery stays your app's responsibility: this module currently neither browses nor
-advertises services, so if your app does, add the matching `NSBonjourServices`
-entries yourself. Android needs nothing — its cleartext/network-security config
-doesn't gate the Node thread's sockets, and there's no equivalent permission.
+The plugin always writes `NSLocalNetworkUsageDescription`, so a value you set
+in `Info.plist` some other way is overwritten. The module does not use
+Bonjour (mDNS) discovery; if your app does, add its `NSBonjourServices` entries
+yourself. Android needs no equivalent.
 
 ### `sentry` options
 
-Opt into Sentry by passing a `sentry` object (see [Sentry](#sentry) for the
-full integration). All values are written into AndroidManifest meta-data and
-Info.plist keys at prebuild.
+Turns on Sentry. Values are written into Android manifest meta-data and iOS
+`Info.plist` keys at prebuild. `dsn` and `environment` are required; the rest
+are optional. `normalizeSentryProps` in `app.plugin.js` is the authoritative
+list.
 
-| Key | Required | Description |
-| --- | --- | --- |
-| `dsn` | yes | Sentry DSN. Source from `process.env` so EAS profiles produce different builds (requires `app.config.js`, not `app.json`). |
-| `environment` | yes | Sentry environment (e.g. `production`, `staging`). |
-| `release` | no | Release tag. Defaults to the app's version (`versionName`+`versionCode` / `CFBundleShortVersionString`+`CFBundleVersion`). |
-| `sampleRate` | no | Error sample rate (0–1). |
-| `tracesSampleRate` | no | Performance trace sample rate (0–1) for the non-`debug` baseline. The `debug` toggle forces full (1.0) sampling while its window is on; day-to-day performance signal rides the always-on metrics layer, so this can stay 0. |
-| `rpcArgsBytes` | no | Max bytes of RPC arguments captured on spans. |
-| `diagnosticsEnabledDefault` | no | Fresh-install default for the diagnostics toggle. |
-| `applicationUsageDataDefault` | no | Fresh-install default for the application-usage-data toggle. Keep off in production. |
-| `debugDefault` | no | Fresh-install default for the debug toggle (per-RPC traces + richer capture, auto-expires 72h after enable). Keep off in production. |
-| `enableLogs` | no | Forward Sentry structured logs from the backend process. Pair with `enableLogs: true` in your host `Sentry.init` setup. |
+| Key | Meaning |
+| --- | --- |
+| `release` | Release name. Defaults to `versionName+versionCode` on Android and `CFBundleShortVersionString+CFBundleVersion` on iOS. |
+| `sampleRate` | Share of error events to send (0–1). |
+| `tracesSampleRate` | Share of traces to send (0–1) while debug mode is off. Debug mode always sends all of them. Can stay 0: the always-on metrics carry the day-to-day performance data. |
+| `rpcArgsBytes` | In debug mode, how many bytes of each RPC call's arguments the backend records on its trace spans. Default 0 (none). |
+| `diagnosticsEnabledDefault` | Initial value of the diagnostics setting on a fresh install. |
+| `applicationUsageDataDefault` | Initial value of the usage-data setting on a fresh install. Keep off in production. |
+| `debugDefault` | Initial value of debug mode on a fresh install. Keep off in production. |
+| `enableLogs` | Send Sentry structured logs from every layer. This option is the only switch. |
 
-Omitting `sentry` (or removing it on a re-prebuild) strips all keys this plugin
-owns, leaving any keys other plugins wrote in place.
+The plugin checks these options whenever Expo evaluates your config, so a
+missing `dsn` makes every Expo CLI command fail, not just prebuild. If the DSN
+comes from an environment variable, only pass `sentry` when it is set:
+
+```js
+sentry: process.env.SENTRY_DSN
+  ? { dsn: process.env.SENTRY_DSN, environment: process.env.SENTRY_ENV }
+  : undefined,
+```
+
+This needs `app.config.js`, not `app.json`. Without `sentry`, the plugin
+removes the keys it wrote on an earlier prebuild and leaves other plugins'
+keys alone.
 
 ## Sentry
 
-Optional. The module can forward its native and JS lifecycle events into the
-host app's `@sentry/react-native`. It owns the RN-side `Sentry.init` call, so
-the host wires Sentry through this module rather than initialising it directly.
+Optional. The module reports errors, metrics and traces from all three parts
+of the app (your React Native JS, the native code, and the Node.js backend)
+into your Sentry project. It owns the JS `Sentry.init` call, so you set Sentry
+up through this module, not directly. [`docs/SENTRY.md`](docs/SENTRY.md)
+covers what is collected at each privacy level and how it works.
 
 ### Setup
 
-1. Configure the plugin's `sentry` option with at least `dsn` and
-   `environment` (see [`sentry` options](#sentry-options)).
-2. Initialise once at app entry — do **not** call `Sentry.init` yourself:
+1. Configure the plugin's [`sentry`](#sentry-options) option with at least `dsn` and
+   `environment`.
+2. Call `initSentry` once, at app entry, and do not call `Sentry.init`
+   yourself:
 
 ```ts
 import { initSentry } from "@comapeo/core-react-native/sentry";
@@ -319,153 +466,118 @@ import * as Sentry from "@sentry/react-native";
 initSentry({
   integrations: (defaults) => [...defaults, Sentry.reactNavigationIntegration()],
   beforeSend: (event) => event, // runs after the module's scrubber
+  beforeBreadcrumb: (crumb) => crumb, // likewise
   tags: { releaseChannel: "internal" },
 });
 ```
 
-`initSentry` reads the plugin-baked DSN, environment, release, and sample rates
-and wires the RN, Node, and Android-FGS sides to the same values. Locked options
-(`dsn`, `release`, `environment`, `sampleRate`, `tracesSampleRate`,
-`sendDefaultPii: false`, `enableLogs`, `user.id`) come from the plugin and can't
-be overridden — TypeScript rejects them at the call site. It throws if the host
-called `Sentry.init` separately, and is a no-op if diagnostics are disabled or
-no DSN was baked in.
+`initSentry` reads the values the plugin wrote and applies them to every layer.
+You cannot override the DSN, release, environment, sample rates,
+`sendDefaultPii` (always `false`), `enableLogs` or the user ID; TypeScript
+rejects them in the options. It does nothing if the user has turned
+diagnostics off or no DSN was configured.
 
-### Sub-export API
+Nothing detects a separate `Sentry.init` call. If your app makes one, whichever
+runs last replaces the other's client, and you lose either your options or the
+module's scrubbing and fixed settings.
 
-From `@comapeo/core-react-native/sentry`:
+### The `/sentry` entry point
 
-- `initSentry(options?)` — initialise Sentry. Call once.
-- `sentryConfig` — read-only view of the plugin-baked options (empty `{}` when
-  the plugin isn't configured). For inspection only; don't spread it into a
-  separate `Sentry.init`.
-- `getDiagnosticsEnabled()` / `setDiagnosticsEnabled(value)` — the diagnostics
-  opt-out toggle. Restart-to-activate; setting `false` also wipes the on-disk
-  envelope cache.
-- `getApplicationUsageData()` / `setApplicationUsageData(value)` — the
-  opt-in application-usage telemetry toggle (default off). Restart-to-activate;
-  setting `false` also wipes the on-disk envelope cache.
-- `getDebugEnabled()` / `setDebugEnabled(value)` — opt-in debug mode (per-RPC
-  traces, `@comapeo/core` OTel spans, richer capture). Restart-to-activate and
-  auto-expires 72h after the most recent enable.
+- `initSentry(options?)`: set up Sentry, as above.
+- `sentryConfig`: read-only copy of the values the plugin wrote (empty when
+  `sentry` is not configured). For inspection only.
+- `getDiagnosticsEnabled()` / `setDiagnosticsEnabled(value)`: the diagnostics
+  setting, on by default.
+- `getApplicationUsageData()` / `setApplicationUsageData(value)`: the
+  usage-data setting, off by default.
+- `getDebugEnabled()` / `setDebugEnabled(value)`: debug mode, off by default.
+  It turns itself off 72 hours after it was last turned on.
+- `getRootUserId()`: a per-install ID the user can read out from an about or
+  support screen. It is never sent to Sentry; the user ID on events is derived
+  from it, so support can find a user's events from it.
 
-### Uploading artifacts to Sentry
+All three settings take effect on the next launch, and turning any of them off
+also deletes events waiting to be sent. The getters return the saved value,
+which may not yet be the one in effect.
 
-For readable stack traces, Sentry needs the symbolication artifacts that match
-each release. This module captures errors from **three** runtimes (the Node
-backend, the React Native JS layer, and native code — including the Android
-`:ComapeoCore` foreground-service process), and they don't all symbolicate from
-the same artifact. Split the upload responsibility this way:
+### Uploading debug files
 
-| Artifact | Covers | Who uploads it |
+Sentry needs source maps and debug symbols that match each build to show
+readable stack traces. Errors come from three runtimes, and you upload the
+files for each:
+
+| Files | Cover | Uploaded by |
 | --- | --- | --- |
-| **Node backend sourcemaps** | The embedded Node.js bundle this module ships (minified) | This module's `comapeo-rn-upload-sourcemaps` CLI (below) |
-| **JS bundle sourcemaps** | Your app's React Native JS (Hermes) | Your standard `@sentry/react-native` setup |
-| **iOS dSYMs** | Native crashes (your code, `sentry-cocoa`, the in-process Node thread) | Your standard `@sentry/react-native` setup |
-| **Android ProGuard/R8 mapping + NDK debug symbols** | Native crashes in both the main and `:ComapeoCore` processes, minified Kotlin/Java | Your standard `@sentry/react-native` setup |
+| Backend source maps | The Node.js backend bundled in this package | `npx comapeo-rn-upload-sourcemaps` (below) |
+| JS bundle source maps | Your app's React Native JS | Your normal `@sentry/react-native` setup |
+| iOS dSYMs | Native iOS crashes, including the Node.js thread | Your normal `@sentry/react-native` setup |
+| Android mapping and NDK symbols | Native Android crashes in both processes | Your normal `@sentry/react-native` setup |
 
-This module owns the RN-side `Sentry.init` call (via [`initSentry`](#setup)),
-but it does **not** take over uploading your app's own JS/native artifacts.
-Because `initSentry` runs with `autoInitializeNativeSdk: false` and the module
-enables the native + FGS crash reporters, you still need the standard upload
-pipeline below or native crashes and JS errors arrive unsymbolicated.
-
-#### Node backend sourcemaps (this module)
-
-The Node backend ships minified, so upload its sourcemaps with the bundled CLI.
-The sourcemaps carry content-hashed Sentry debug IDs, so you don't need to align
-this module's version with your app's release:
+For the backend, run the bundled CLI once for each version of this package you
+ship:
 
 ```sh
-SENTRY_AUTH_TOKEN=… npx comapeo-rn-upload-sourcemaps \
-  --org your-org --project your-project
+SENTRY_AUTH_TOKEN=… npx comapeo-rn-upload-sourcemaps --org your-org --project your-project
 ```
 
-Re-uploading is idempotent (Sentry de-dupes by debug ID). The CLI finds
-`@sentry/cli` via `@sentry/react-native`'s dependency chain — if you don't have
-`@sentry/react-native` installed, add `@sentry/cli` to your devDependencies.
-`--targets <list>` restricts the upload to a subset of `android-main, ios`;
-`--url` points at self-hosted Sentry; `SENTRY_ORG` / `SENTRY_PROJECT` work in
-place of the flags.
+The maps are matched by content hash (Sentry debug IDs), so the upload does not
+depend on your app's release name, and repeating it is harmless. `--targets`
+limits it to `android-main` or `ios`, `--url` points at a self-hosted Sentry,
+and `SENTRY_ORG`, `SENTRY_PROJECT` and `SENTRY_URL` can replace the flags. The
+CLI runs `@sentry/cli` from your project's `node_modules`, where
+`@sentry/react-native` normally puts it; if it is not found there, add
+`@sentry/cli` to your devDependencies. The maps are not shipped inside your
+APK or IPA.
 
-The maps live in sibling `nodejs-sourcemaps/` directories (not under the bundled
-`nodejs-project/` assets), so they are **not** shipped inside your APK/IPA. The
-backend runs without Node's `--enable-source-maps` in every variant — measured
-on Node 18, that flag re-parsed the entire map on every error stack and could
-wedge the event loop for tens of seconds on a low-end device. To remap a stack
-you have in a terminal rather than in Sentry:
+To remap a backend stack trace from a terminal instead:
 
 ```sh
 adb logcat -d | npx comapeo-rn-symbolicate
 ```
 
-#### JS bundle sourcemaps and native debug symbols (your app)
-
-These are uploaded by the standard `@sentry/react-native` tooling, exactly as
-for any Sentry-enabled Expo/React Native app — this module changes nothing about
-that pipeline. The most common path on Expo is to add the
-[`@sentry/react-native/expo`](https://docs.sentry.io/platforms/react-native/manual-setup/expo/)
-config plugin alongside this one, which wires up JS sourcemap and native
-debug-symbol upload during `eas build`:
+For your own JS and native files, use Sentry's usual tooling. In an Expo app,
+add the [`@sentry/react-native/expo`](https://docs.sentry.io/platforms/react-native/manual-setup/expo/)
+plugin alongside this one; it sets up the uploads during the build and does not
+call `Sentry.init`, so it does not conflict with `initSentry`:
 
 ```js
-// app.config.js
-export default {
-  expo: {
-    plugins: [
-      ["@comapeo/core-react-native", { sentry: { /* … */ } }],
-      ["@sentry/react-native/expo", {
-        organization: process.env.SENTRY_ORG,
-        project: process.env.SENTRY_PROJECT,
-      }],
-    ],
-  },
-};
+plugins: [
+  ["@comapeo/core-react-native", { sentry: { /* … */ } }],
+  ["@sentry/react-native/expo", {
+    organization: process.env.SENTRY_ORG,
+    project: process.env.SENTRY_PROJECT,
+  }],
+],
 ```
 
-Adding the Sentry Expo plugin for artifact upload does **not** conflict with
-this module owning `Sentry.init` — the plugin only configures the build-time
-upload and Metro, it does not call `Sentry.init`. Still initialise Sentry
-through [`initSentry`](#setup), not `Sentry.init` directly.
-
-Provide `SENTRY_AUTH_TOKEN` (with `project:releases` and `org:read` scope) to
-the build so the upload can run. For a bare React Native project, follow
-Sentry's [manual source-maps](https://docs.sentry.io/platforms/react-native/sourcemaps/)
-and [dSYM/NDK](https://docs.sentry.io/platforms/react-native/upload-debug/) docs
-instead of the Expo plugin.
-
-Keep your app's Sentry `release` aligned with what this module's plugin bakes
-in — by default `versionName + "+" + versionCode` (Android) /
-`CFBundleShortVersionString + "+" + CFBundleVersion` (iOS), or whatever you pass
-as the plugin's `release` option — so every layer's events resolve against the
-same release in Sentry.
-
-See [`docs/sentry-integration-plan.md`](./docs/sentry-integration-plan.md) for
-the design and [`docs/ARCHITECTURE.md` §7](./docs/ARCHITECTURE.md) for the
-overview.
+The build needs `SENTRY_AUTH_TOKEN`. In a bare project, follow Sentry's
+[source maps](https://docs.sentry.io/platforms/react-native/sourcemaps/) and
+[debug symbols](https://docs.sentry.io/platforms/react-native/upload-debug/)
+guides. If you set a release name in your own Sentry tooling, use the same one
+the plugin uses (its default, or the `release` option), so events from every
+layer land in the same release.
 
 ## Android backup rules
 
-The module's `AndroidManifest.xml` sets `android:dataExtractionRules` and
-`android:fullBackupContent` to exclude the rootkey-bearing SharedPreferences
-from cloud backup and device-to-device transfer. The rootkey is wrapped by a
-device-bound AndroidKeyStore key, so a backed-up copy is useless on another
-device; excluding it avoids a confusing restore-then-fail flow.
+The module's manifest sets `android:dataExtractionRules` and
+`android:fullBackupContent` to keep the `comapeo-core.xml` preferences file out
+of cloud backup and device-to-device transfer. That file holds the encrypted
+root key, and the key that decrypts it never leaves the device's Android
+Keystore (the system store for keys that cannot be exported), so a restored
+copy could not be used anyway. [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md)
+explains the key storage.
 
-If your app already declares either attribute, the manifest merger fails with a
-"different value declared" error. To resolve it:
+If your app sets either attribute itself, the manifest merger fails with a
+"different value declared" error. To fix it:
 
-1. Merge the module's exclusions into your own rules XML — add
-   `<exclude domain="sharedpref" path="comapeo-core.xml" />` under both
-   `<cloud-backup>` and `<device-transfer>` in your `dataExtractionRules`, and
-   the same under `<full-backup-content>` in your `fullBackupContent`. The
-   module's defaults are in
-   [`android/src/main/res/xml/`](android/src/main/res/xml/) for reference.
+1. Add `<exclude domain="sharedpref" path="comapeo-core.xml" />` under both
+   `<cloud-backup>` and `<device-transfer>` in your data extraction rules, and
+   under `<full-backup-content>` in your full backup rules. The module's own
+   files are in [`android/src/main/res/xml/`](android/src/main/res/xml/).
 2. Add `tools:replace="android:dataExtractionRules,android:fullBackupContent"`
    to your app's `<application>` tag.
 
 ## Contributing
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for development setup, tests, and
-commit/PR/release conventions, and [AGENTS.md](./AGENTS.md) for the
-architecture and a directory-by-directory breakdown.
+See [CONTRIBUTING.md](./CONTRIBUTING.md) for setup, tests and conventions, and
+[AGENTS.md](./AGENTS.md) for a map of the code and the other docs.

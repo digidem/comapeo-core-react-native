@@ -1,5 +1,5 @@
 // Fresh Node-process resource numbers on every backend event
-// (docs/sentry-integration-plan.md §9b.6). Registered as an event
+// (docs/SENTRY.md, "What each tier sends"). Registered as an event
 // processor so the values are re-read at capture time instead of
 // snapshotting once at init. Usage tier only — read-at-capture
 // frequency is itself usage-shape data — so the processor asks for

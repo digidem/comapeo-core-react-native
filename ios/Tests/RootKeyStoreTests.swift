@@ -3,7 +3,7 @@ import XCTest
 
 @testable import ComapeoCore
 
-/// Master-key cache matrix (docs/master-key-cache-plan.md §6). Runs against
+/// Master-key cache matrix (docs/KEY-STORAGE.md, "The master-key cache"). Runs against
 /// the host keychain — generic-password items work on macOS, so these need no
 /// simulator. The rootkey's own on-device semantics stay covered by the
 /// integration app's `RootKeyStoreTests`.

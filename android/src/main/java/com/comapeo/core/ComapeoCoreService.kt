@@ -64,15 +64,8 @@ class ComapeoCoreService : Service() {
         const val COMAPEO_SOCKET_FILENAME = "comapeo.sock"
         const val CONTROL_SOCKET_FILENAME = "control.sock"
 
-        /**
-         * Grace between a terminal ERROR and the FGS killing its own process
-         * (see [onNodeStateChange]). Long enough that the normal teardown wins
-         * when it can — backend error frame → `process.exit(1)` → `onComplete` →
-         * `stopService` — and that the FGS-side `error-native` → `error` frame
-         * round-trip (~100ms–2s, ARCHITECTURE §5.7) reaches the main app process
-         * for precise attribution before the kill. Short enough that a hung
-         * process doesn't linger holding the runtime.
-         */
+        /** Lets the `error-native` → `error` round-trip (~100 ms–2 s) reach the
+         *  main app process before [onNodeStateChange] stops the service. */
         const val SELF_TERMINATE_GRACE_MS = 3_000L
 
         /** The runtime gate for the FGS notification on API 33+. Below 33
@@ -368,10 +361,7 @@ class ComapeoCoreService : Service() {
                 // fire during the flush window below.
                 nodeJSService.destroy()
             }
-            // node::Start is single-shot per process: the runtime can't be reused by a
-            // restart that reuses this process, so always tear the process down. The
-            // pending START_STICKY / restart intent cold-starts a fresh process with a
-            // clean runtime, sockets, and data dir.
+            // node::Start is single-shot per process, so the next start needs a fresh one.
             logCrumb(SentryCategories.FGS, "killProcess: FGS destroyed")
             // 2s flush — long enough to deliver under typical network, short enough
             // not to stall shutdown noticeably.
@@ -391,7 +381,7 @@ class ComapeoCoreService : Service() {
         // the service. The host app is responsible for requesting the grant
         // (ComapeoCore.requestNotificationPermissionsAsync); here we only log
         // so a missing grant degrades gracefully instead of crashing. See
-        // docs/ForegroundService.md.
+        // README "Android foreground service".
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasPostNotificationsPermission(this)
         ) {
@@ -453,24 +443,11 @@ class ComapeoCoreService : Service() {
     }
 
     /**
-     * FGS self-terminate watchdog. `node::Start` is single-shot per process, so a
-     * NodeJSService that reaches a terminal ERROR can't be restarted in place. An
-     * ERROR where the node thread is still alive — e.g. a startup-watchdog timeout
-     * whose `error-native` frame was dropped — would otherwise pin the process
-     * indefinitely, leaving the main app process parked at STARTING because the
-     * control socket never closes (the unbounded wait noted in ARCHITECTURE §5.7).
-     *
-     * We converge every ERROR to a dead process so recovery is uniform: the app
-     * re-foregrounds (`ReactActivityLifecycleListener.onResume` → `USER_FOREGROUND`)
-     * and cold-starts a fresh process. We go through `stopService()` (which calls
-     * `stopSelf`) rather than a bare kill, so `START_STICKY` stays cancelled — the
-     * user re-foregrounding is the recovery, not an OS-paced sticky restart.
-     *
-     * Most ERRORs already self-resolve (backend `process.exit(1)` → `onComplete` →
-     * `stopService`); the grace delay lets that path win, and the fire-time
-     * `isServiceStarted` recheck makes us a no-op when it does. This watchdog is
-     * the backstop for the node-still-alive case. ERROR is per-instance terminal,
-     * so `onStateChange(ERROR)` fires at most once and the job is armed once.
+     * Stops the service when ERROR leaves the node thread alive (e.g. a dropped
+     * `error-native` frame), which would otherwise hold the process and control
+     * socket open. `stopSelf` cancels the `START_STICKY` restart, so the next
+     * activity pause or resume starts a fresh process. A backend fatal never gets
+     * here: its `process.exit(1)` ends the process first and Android restarts it.
      */
     private fun onNodeStateChange(state: NodeJSService.State) {
         if (state != NodeJSService.State.ERROR || selfTerminateJob != null) return

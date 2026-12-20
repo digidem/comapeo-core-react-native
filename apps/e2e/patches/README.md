@@ -1,11 +1,18 @@
 # Patches
 
-## `@mapeo/mock-data`
+`patch-package` applies these on `npm install` (the app's `postinstall`). Both
+patch `@mapeo/mock-data` 5.0.0, which the specs use to generate documents, so
+that it runs under Metro and Hermes. Check whether they are still needed when
+that package is upgraded.
 
-### [Vendor CoMapeo Geometry JSON schema](./@mapeo+mock-data+5.0.0+001+vendor-geometry-json-schema.patch)
+## [Inline the CoMapeo geometry JSON schema](./@mapeo+mock-data+5.0.0+001+vendor-geometry-json-schema.patch)
 
-Metro + Hermes cannot resolve `module` since it's specific to Node. Instead we just copy the contents of the file that it's trying to read and parse and insert that into the source.
+The package loads `@comapeo/geometry/json/geometry.json` through
+`createRequire` from Node's `module` built-in, which Metro and Hermes cannot
+resolve. The patch replaces that with a copy of the schema.
 
-### [Fix import for `dereference-json-schema`](./@mapeo+mock-data+5.0.0+002+fix-import-from-dereference-json-schema.patch)
+## [Fix the `dereference-json-schema` import](./@mapeo+mock-data+5.0.0+002+fix-import-from-dereference-json-schema.patch)
 
-Was encountering a runtime error about not being able to call `dereferenceSync` on `undefined`. Fixes the import to align with ESM syntax i.e. `import * as _ from '...'`
+Under Metro the default import of `dereference-json-schema` is `undefined`, so
+calling `dereferenceSync` on it fails at runtime. The patch uses a namespace
+import (`import * as deref`) instead.
