@@ -138,6 +138,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+          # Key on every lockfile so the main-branch cache from
+          # warm-caches.yml (same list) is restored; keep the lists in sync.
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+            apps/integration/package-lock.json
+            apps/e2e/package-lock.json
 
       - uses: actions/setup-java@v6
         with:
@@ -229,6 +237,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+          # Key on every lockfile so the main-branch cache from
+          # warm-caches.yml (same list) is restored; keep the lists in sync.
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+            apps/integration/package-lock.json
+            apps/e2e/package-lock.json
 
       - name: Cache nodejs-mobile binaries
         id: cache-ios-framework

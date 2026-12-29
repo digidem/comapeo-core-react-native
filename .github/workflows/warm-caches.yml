@@ -1,0 +1,65 @@
+name: Warm caches
+
+# Saves the npm download cache (~/.npm) in the main branch's cache scope, the
+# only scope every PR and merge-queue run can read. Caches saved by PR or queue
+# runs are visible only to that same ref, so without this job every first run
+# of a PR or queue entry starts with a cold npm cache.
+#
+# Runs only code already merged to main and holds no secrets. npm verifies
+# every cached tarball against the lockfiles' integrity hashes, and install
+# scripts don't run here.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # Exercise this workflow on PRs that change it (writes only to that PR's
+  # cache scope).
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/warm-caches.yml]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    name: npm cache (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Match the runners the consuming jobs use: the cache key includes
+        # the OS and architecture.
+        os: [ubuntu-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@v7
+
+      # Same cache key as the consuming jobs: keep this list in sync with
+      # theirs.
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+            apps/integration/package-lock.json
+            apps/e2e/package-lock.json
+
+      # package.json#devEngines requires npm >= 11.16; the runner image ships
+      # an older 11.x.
+      - name: Upgrade npm
+        run: npm install -g npm@latest
+
+      # Only fills ~/.npm; nothing is built or run.
+      - name: Download every dependency tree
+        run: |
+          for dir in . backend apps/integration apps/e2e; do
+            (cd "$dir" && npm ci --ignore-scripts --no-audit --no-fund)
+          done

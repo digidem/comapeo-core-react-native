@@ -159,6 +159,7 @@ Test sources by layer:
 | [`pr-title.yml`](../.github/workflows/pr-title.yml) | `pull_request_target` | `Lint conventional title`, `Apply changelog label` | Conventional-Commits title lint + changelog label |
 | [`release.yml`](../.github/workflows/release.yml) | `workflow_dispatch`, `pull_request: [closed]` | `release` | Two-phase npm release (see CONTRIBUTING.md) |
 | [`sentry-tripwire.yml`](../.github/workflows/sentry-tripwire.yml) | `workflow_dispatch` | `Poll Sentry for the boot trace` | Pre-release Sentry API check against a manually launched test build ([docs/sentry-release-smoke.md](./sentry-release-smoke.md)) |
+| [`warm-caches.yml`](../.github/workflows/warm-caches.yml) | `push` to `main`, `workflow_dispatch` | `npm cache (ubuntu-latest)`, `npm cache (macos-26)` | Saves the npm cache in `main`'s cache scope so the first run of each PR and queue entry starts warm. Its `cache-dependency-path` list must match the consuming jobs' |
 
 Plus [`dependabot.yml`](../.github/dependabot.yml) (config, not a workflow):
 opens dependency PRs with a 3-day cooldown.
