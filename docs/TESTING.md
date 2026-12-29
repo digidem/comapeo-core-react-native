@@ -371,8 +371,9 @@ untrusted code execution and the secrets never share a runner:
   the **base** ref (no PR ref), so the action that receives the secrets is never
   the PR's version.
 
-`cache_key_prefix` namespaces the build cache for untrusted PRs so a labelled PR
-can't poison the shared cache. The `changes` path-detection job only lists
+A labelled PR can't poison the shared cache: GitHub gives `pull_request_target`
+runs a read-only cache token, and the build job pins `setup-gradle` to
+`cache-read-only: true` as well. The `changes` path-detection job only lists
 filenames via the API (no checkout), so it's safe on the trusted path too.
 
 ---
