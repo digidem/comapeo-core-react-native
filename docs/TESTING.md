@@ -156,7 +156,7 @@ Test sources by layer:
 | [`e2e-tests.yml`](../.github/workflows/e2e-tests.yml) | `merge_group`, `workflow_dispatch`, `pull_request` (internal) | one `e2e` job → calls `e2e-reusable.yml` | Layer 7, internal/trusted path |
 | [`e2e-trusted.yml`](../.github/workflows/e2e-trusted.yml) | `pull_request_target: [labeled, synchronize]` | `e2e` → `e2e-reusable.yml`, plus `remove-label` + `reset-on-push` (label hygiene) | Layer 7, Dependabot/fork path |
 | [`e2e-reusable.yml`](../.github/workflows/e2e-reusable.yml) | `workflow_call` | the e2e jobs ([§3.1](#31-the-e2e-jobs)) | Shared body for the two callers above |
-| [`pr-title.yml`](../.github/workflows/pr-title.yml) | `pull_request_target` | `Lint conventional title`, `Apply changelog label` | Conventional-Commits title lint + changelog label |
+| [`pr-title.yml`](../.github/workflows/pr-title.yml) | `pull_request`, `merge_group` | `Lint conventional title`, `Apply changelog label` | Conventional-Commits title lint + changelog label |
 | [`release.yml`](../.github/workflows/release.yml) | `workflow_dispatch`, `pull_request: [closed]` | `release` | Two-phase npm release (see CONTRIBUTING.md) |
 | [`sentry-tripwire.yml`](../.github/workflows/sentry-tripwire.yml) | `workflow_dispatch` | `Poll Sentry for the boot trace` | Pre-release Sentry API check against a manually launched test build ([docs/sentry-release-smoke.md](./sentry-release-smoke.md)) |
 
@@ -374,6 +374,42 @@ untrusted code execution and the secrets never share a runner:
 `cache_key_prefix` namespaces the build cache for untrusted PRs so a labelled PR
 can't poison the shared cache. The `changes` path-detection job only lists
 filenames via the API (no checkout), so it's safe on the trusted path too.
+
+### 6.3 The Actions policy `e2e-trusted.yml` depends on
+
+Since 2 December 2026 GitHub
+[blocks `pull_request_target` by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
+in public repos. A blocked run ends as `startup_failure` with no jobs, so
+`safe-to-test` does nothing, and isn't removed on new commits either.
+
+A repo admin allows the event under **Settings → Actions → Policies**, in an
+active policy that targets only `.github/workflows/e2e-trusted.yml` and allows
+only `pull_request_target`. Don't widen it to other workflows: the
+`safe-to-test` gate and the job split above are what make the event acceptable
+here. The equivalent API call:
+
+```bash
+gh api -X POST repos/digidem/comapeo-core-react-native/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for e2e-trusted",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [".github/workflows/e2e-trusted.yml"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": { "allowed_events": ["pull_request_target"] }
+    }
+  ]
+}
+JSON
+```
+
+If a run is blocked, **Policy insights** on the same settings page says why.
 
 ---
 
