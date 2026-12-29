@@ -107,17 +107,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
-        with:
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          tool-cache: false
-          swap-storage: false
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
@@ -129,13 +118,6 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
-
-      # Frees several GB; Gradle downloads the NDK the build needs.
-      - name: Remove pre-installed NDKs
-        run: |
-          rm -rf "$ANDROID_HOME/ndk"
-          echo "=== Disk space after cleanup ==="
-          df -h /
 
       - name: Enable KVM
         run: |
@@ -205,6 +187,8 @@ jobs:
             # identifiable
             cd apps/integration/android && ./gradlew :comapeo-core-react-native:connectedDebugAndroidTest :app:connectedDebugAndroidTest --no-daemon -i -PreactNativeArchitectures=x86_64
 
+      # The runner starts with ~87 GB free and this job uses ~14 GB, so no
+      # disk cleanup runs up front. Watch this if that headroom shrinks.
       - name: Disk usage at end of job
         if: always()
         run: df -h /
