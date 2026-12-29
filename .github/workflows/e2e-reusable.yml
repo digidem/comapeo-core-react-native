@@ -221,6 +221,7 @@ jobs:
         with:
           node-version-file: package.json
 
+      # Both platforms: the backend build reads the Node ABI from android/libnode.
       - name: Download nodejs-mobile binaries
         run: ./scripts/download-nodejs-mobile.sh
 
