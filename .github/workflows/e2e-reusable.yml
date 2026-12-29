@@ -199,7 +199,7 @@ jobs:
       - name: Build APK
         working-directory: apps/e2e/android
         run: |
-          ./gradlew assembleRelease --no-daemon
+          ../../../scripts/gradlew-retry-sdk-install.sh assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7

@@ -112,9 +112,11 @@ etc.).
 You don't have to wait for `STARTED` to call it. Calls made before the backend
 is ready are buffered and resolve once it starts. Every call has a 30s timeout,
 so a call that gets no answer — the backend failed to boot, hit `ERROR`, or the
-process isn't running — rejects rather than hanging (in-flight calls may reject
-sooner when the transport closes). On `ERROR` the backend is not restarted
-automatically; observe `state` and recover as appropriate.
+process isn't running — rejects with `RPC_TIMEOUT` rather than hanging. The one
+exception is `project.$member.invite()`, which resolves only when the invitee
+responds and so has no timeout: if the backend dies while an invite is pending,
+that call never settles. On `ERROR` the backend is not restarted automatically;
+observe `state` and recover as appropriate.
 
 ```ts
 import { comapeo } from "@comapeo/core-react-native";

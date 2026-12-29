@@ -326,13 +326,26 @@ const noop = () => {};
 // ran still get traced; the `!parentSpan` short-circuit is the no-op
 // path. The trace headers it injects on `request.metadata` are
 // consumed by `backend/lib/comapeo-rpc.js`.
-// 30s aligns with NodeJSService's `startupTimeout` — covers cold-boot
-// RPC calls issued before the backend reaches STARTED (the message port
-// buffers, but rpc-reflector's per-call timer starts on invocation, so
-// the default 5s is shorter than a cold boot). After the watchdog fires,
-// the backend transitions to ERROR and in-flight calls fail via the
-// transport closing, not via this timeout.
+// Covers a cold boot (NodeJSService's 30s `startupTimeout`): rpc-reflector's
+// timer starts on invocation, before the message port has a backend to send to.
 const RPC_TIMEOUT_MS = 30_000;
+// `$member.invite()` resolves only when the invitee responds, so no timer fits.
+const coreRpcTimeout = (method: string[]) =>
+  method.join(".") === "$member.invite" ? Infinity : RPC_TIMEOUT_MS;
+
+export type RpcTimeoutDetails = {
+  method: string;
+  backendState: ComapeoState;
+  backendStateChanged: boolean;
+};
+// Read by the `/sentry` beforeSend to tag a timeout error the host captures.
+export const rpcTimeoutDetails = new WeakMap<object, RpcTimeoutDetails>();
+
+// Lets a timed-out call report whether the backend's state moved while it waited.
+let stateChangeCount = 0;
+nativeModule.addListener("stateChange", () => {
+  stateChangeCount++;
+});
 
 /**
  * `true` if there's an active span whose ROOT span op is meaningful
@@ -372,7 +385,7 @@ const debugTracingEnabled = (() => {
 export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
   messagePort,
   {
-    timeout: RPC_TIMEOUT_MS,
+    timeout: coreRpcTimeout,
     onRequestHook: (request, next) => {
       // Sentry-not-initialised guard. `isInitialized` lives in `@sentry/core`
       // and is reachable through the namespace at runtime but isn't on the
@@ -391,8 +404,23 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
       // caller may not want reported; deciding what's report-worthy is the
       // caller's job, at the call site. The metric layer no-ops when Sentry is
       // off. Per-RPC traces (below) only run under `debug`.
-      const recordMetric = (start: number, status: string) => {
-        rpcClientMetric(method, status, performance.now() - start);
+      const stateChangesAtCall = stateChangeCount;
+      const recordMetric = (start: number, status: string, error?: unknown) => {
+        const ms = performance.now() - start;
+        if (status !== "timeout") return rpcClientMetric(method, status, ms);
+        const backendState = nativeModule.getState();
+        const backendStateChanged = stateChangeCount !== stateChangesAtCall;
+        if (typeof error === "object" && error !== null) {
+          rpcTimeoutDetails.set(error, {
+            method,
+            backendState,
+            backendStateChanged,
+          });
+        }
+        rpcClientMetric(method, status, ms, {
+          backend_state: backendState,
+          backend_state_changed: backendStateChanged,
+        });
       };
 
       if (!sentryUp || !debugTracingEnabled) {
@@ -401,7 +429,7 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
         responsePromise
           .then(
             () => recordMetric(start, "ok"),
-            (error: unknown) => recordMetric(start, rpcStatusFor(error)),
+            (error: unknown) => recordMetric(start, rpcStatusFor(error), error),
           )
           .catch(noop);
         return;
@@ -452,7 +480,7 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
               // Mark the span errored for tracing, but do not capture an issue
               // — see the metrics-only note on the non-debug path above.
               span.setStatus?.({ code: 2, message: "internal_error" });
-              recordMetric(start, rpcStatusFor(error));
+              recordMetric(start, rpcStatusFor(error), error);
             }
           },
         );
