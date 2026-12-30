@@ -1,9 +1,14 @@
 import { rmSync } from "node:fs";
-import { cp } from "node:fs/promises";
+import { cp, readdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { sentryRollupPlugin } from "@sentry/rollup-plugin";
-import type { InputOptions, OutputOptions, Plugin, RolldownOptions } from "rolldown";
+import type {
+  InputOptions,
+  OutputOptions,
+  Plugin,
+  RolldownOptions,
+} from "rolldown";
 
 import addonLoaderPlugin, {
   androidAddonLoaderBanner,
@@ -20,15 +25,11 @@ const __dirname = path.dirname(__filename);
 /**
  * Per-platform output dirs. `scripts/build-backend.ts` sets these env
  * vars to write directly into the final native-asset trees
- * (`android/src/debug/assets/nodejs-project/`, `android/src/main/assets/nodejs-project/`, and
- * `ios/nodejs-project/`), skipping the intermediate staging tree the script used to maintain.
+ * (`android/src/main/assets/nodejs-project/` and `ios/nodejs-project/`),
+ * skipping the intermediate staging tree the script used to maintain.
  * Falls back to `backend/dist/<platform>/` so `cd backend && npm run build`
  * still produces inspectable output for standalone debugging.
  */
-const ANDROID_OUT_DEBUG =
-  process.env.OUTPUT_DIR_ANDROID_DEBUG ??
-  path.join(__dirname, "dist/android/debug");
-
 const ANDROID_OUT_MAIN =
   process.env.OUTPUT_DIR_ANDROID_MAIN ??
   path.join(__dirname, "dist/android/main");
@@ -47,10 +48,6 @@ const IOS_OUT = process.env.OUTPUT_DIR_IOS ?? path.join(__dirname, "dist/ios");
  * For the production build these are passed by `scripts/build-backend.ts`;
  * the fallbacks keep the standalone `cd backend && npm run build` case
  * working — maps land in `<outDir>-sourcemaps/` next to the bundle dir.
- *
- * Note: the Android *debug* output is deliberately absent — its map stays
- * colocated with the bundle (shipped in debug-only `src/debug/` for
- * in-process symbolication), so there's nothing to relocate.
  */
 const ANDROID_SOURCEMAPS_MAIN =
   process.env.SOURCEMAPS_DIR_ANDROID_MAIN ?? `${ANDROID_OUT_MAIN}-sourcemaps`;
@@ -59,67 +56,17 @@ const IOS_SOURCEMAPS =
   process.env.SOURCEMAPS_DIR_IOS ?? `${IOS_OUT}-sourcemaps`;
 
 /**
- * iOS-only: redirects undici's `require('../llhttp/llhttp_simd-wasm.js')`
- * call to the non-SIMD wasm module beside it. polywasm 0.2 doesn't
- * implement WASM SIMD (opcode 0xfd) — it compiles the SIMD bytes
- * successfully but throws `Unsupported instruction: 0xFD` lazily on
- * the first export call, which undici's try/catch around `compile`
- * doesn't intercept. Aliasing at bundle time forces the non-SIMD
- * path so the SIMD bytes never reach polywasm.
- */
-function aliasUndiciSimdWasmPlugin(): Plugin {
-  return {
-    name: "alias-undici-simd-wasm",
-    resolveId(source, importer) {
-      if (
-        source === "../llhttp/llhttp_simd-wasm.js" &&
-        importer &&
-        importer.includes("/undici/lib/dispatcher/")
-      ) {
-        return path.resolve(path.dirname(importer), "../llhttp/llhttp-wasm.js");
-      }
-      return null;
-    },
-  };
-}
-
-/**
- * iOS only: redirect `loader.mjs`'s dynamic `import("./index.js")` to
- * `index.ios.js` (the polywasm-installing wrapper that re-imports
- * `index.js`). Without this, rolldown resolves the literal `./index.js`
- * specifier from loader.mjs to the source `index.js` and emits a
- * second chunk that bypasses the polywasm install — undici then
- * throws `ReferenceError: WebAssembly is not defined` at module-init
- * inside the loaded backend. Android resolves `./index.js` to the
- * `index.js` entry naturally; the redirect is iOS-specific.
- */
-function redirectLoaderIndexToPolywasmEntryPlugin(): Plugin {
-  return {
-    name: "redirect-loader-index-to-polywasm-entry",
-    resolveId(source, importer) {
-      if (
-        source === "./index.js" &&
-        importer &&
-        importer.endsWith("/loader.mjs")
-      ) {
-        return path.join(__dirname, "index.ios.js");
-      }
-      return null;
-    },
-  };
-}
-
-/**
  * Runtime data files copied alongside the rolldown output into the per-
- * platform output dir. Identical for Android and iOS: only the bundled
- * JS differs (iOS prefixes a polywasm bootstrap and aliases undici's
- * SIMD wasm — see `aliasUndiciSimdWasmPlugin` above).
+ * platform output dir. Identical for Android and iOS; only the bundled JS
+ * differs, in the `__loadAddon` banner.
  *
  *   - `package.json`: required by Node's module resolver to set the
  *     unpacked nodejs-project tree's module type.
  *   - `@comapeo/core/drizzle/`: SQL migration files read at runtime by
  *     drizzle-orm.
  *   - `@comapeo/fallback-smp/`: offline fallback map data.
+ *   - `smp-noto-glyphs/`: offline fallback glyphs. Copied whole (not just
+ *     `fixtures/`) because it stays external — see `sharedInput.external`.
  *
  * The default project config is NOT bundled here — the consuming app
  * supplies it via the Expo plugin (`app.plugin.js`), which drops the
@@ -137,14 +84,26 @@ const STATIC_ASSET_PATHS = [
   "package.json",
   "node_modules/@comapeo/core/drizzle",
   "node_modules/@comapeo/fallback-smp",
+  "node_modules/smp-noto-glyphs",
 ] as const;
+
+/**
+ * Appended to `*.gz` to prevent Android's asset merger from automatically
+ * ungzipping the file.
+ */
+const ANDROID_GZ_MASK = ".keepgz";
 
 /**
  * Copies the static asset paths from `backend/` into `outDir` after the
  * rolldown write completes. Replaces the per-platform staging copy that
  * `scripts/build-backend.ts` used to do.
+ *
+ * `maskGzExtensions` is Android-only — see {@link maskGzExtensionsIn}
  */
-function copyStaticAssetsPlugin(outDir: string): Plugin {
+function copyStaticAssetsPlugin(
+  outDir: string,
+  { maskGzExtensions = false } = {},
+): Plugin {
   return {
     name: "copy-static-assets",
     async writeBundle() {
@@ -155,8 +114,28 @@ function copyStaticAssetsPlugin(outDir: string): Plugin {
           }),
         ),
       );
+      if (maskGzExtensions) await maskGzExtensionsIn(outDir);
     },
   };
+}
+
+/**
+ * Appends {@link ANDROID_GZ_MASK} to every `<name>.gz` file under `dir`.
+ *
+ * Android's asset merger gunzips any asset whose last extension is `.gz` and
+ * drops that extension. iOS ships `ios/nodejs-project/` as a resource folder
+ * with no such transform, so it takes the files as published.
+ */
+async function maskGzExtensionsIn(dir: string) {
+  const entries = await readdir(dir, { recursive: true, withFileTypes: true });
+  await Promise.all(
+    entries
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".gz"))
+      .map((entry) => {
+        const filePath = path.join(entry.parentPath, entry.name);
+        return rename(filePath, filePath + ANDROID_GZ_MASK);
+      }),
+  );
 }
 
 /**
@@ -168,7 +147,11 @@ function copyStaticAssetsPlugin(outDir: string): Plugin {
  *     specifiers resolve to the runtime builtin rather than a polyfill.
  *   - `resolve.alias` swaps `@node-rs/crc32` (a native addon that can't
  *     be rolled up) for a pure-JS shim. `@comapeo/core` pulls it in
- *     indirectly.
+ *     indirectly. `undici` is aliased the same way — Node 24 embeds it,
+ *     so the npm copy `@comapeo/core` and `secret-stream-http` import is
+ *     389 KB of duplicate bundle (see `lib/undici-shim.js`).
+ *   - `external` keeps `smp-noto-glyphs` unbundled: it locates its glyph
+ *     fixtures relative to its own `import.meta.url`
  *
  * CommonJS and JSON inputs are handled by rolldown natively, so the
  * former `@rollup/plugin-commonjs`, `@rollup/plugin-json`, and
@@ -176,43 +159,34 @@ function copyStaticAssetsPlugin(outDir: string): Plugin {
  * `require()` calls are left intact (the old `ignoreDynamicRequires`
  * behaviour) and serviced at runtime by rolldown's `require` polyfill.
  */
-const sharedInput: Pick<InputOptions, "platform" | "resolve"> = {
+const sharedInput: Pick<InputOptions, "platform" | "resolve" | "external"> = {
   platform: "node",
+  external: ["smp-noto-glyphs"],
   resolve: {
     alias: {
       "@node-rs/crc32": path.join(__dirname, "lib", "node-rs-crc32-shim.js"),
+      undici: path.join(__dirname, "lib", "undici-shim.js"),
     },
   },
 };
 
 function buildPlugins({
-  platform,
   outDir,
   debugIdMap,
+  maskGzExtensions = false,
 }: {
-  platform: "android" | "ios";
   outDir: string;
   debugIdMap: Map<string, string>;
+  maskGzExtensions?: boolean;
 }): Plugin[] {
   return [
-    // iOS-only: redirect undici's SIMD llhttp wasm to the non-SIMD
-    // module so polywasm doesn't trip on opcode 0xfd at runtime. See
-    // aliasUndiciSimdWasmPlugin above.
-    ...(platform === "ios" ? [aliasUndiciSimdWasmPlugin()] : []),
-    // iOS-only: redirect loader.mjs's `import("./index.js")` to the
-    // polywasm-installing entry so the polyfill is in place before
-    // undici's module-init `WebAssembly.compile`. See
-    // redirectLoaderIndexToPolywasmEntryPlugin above.
-    ...(platform === "ios"
-      ? [redirectLoaderIndexToPolywasmEntryPlugin()]
-      : []),
     // Native addon loader rewrite is identical for both platforms:
     // every loader pattern (`bindings`, `node-gyp-build`, `require.addon`)
     // becomes `__loadAddon(name, version)`. The helper itself differs
     // per output via the platform-specific banner — see `output.banner`
     // entries below.
     addonLoaderPlugin(),
-    copyStaticAssetsPlugin(outDir),
+    copyStaticAssetsPlugin(outDir, { maskGzExtensions }),
     // Capture the debug ID sentry-rollup-plugin will compute for this
     // chunk so `relocateSourcemapsPlugin` can read it directly at
     // writeBundle. Must run *before* sentry-rollup-plugin in
@@ -251,19 +225,10 @@ function cleanOutputDirPlugin(dir: string): Plugin {
 // argv, conditionally dynamic-imports `./lib/sentry-init.js` (which
 // brings in `@sentry/node-core` + `@sentry/opentelemetry` + the
 // OpenTelemetry SDK) and initialises Sentry, then dynamic-imports
-// `./index.mjs` (the platform-appropriate bundle of either
-// `index.js` or `index.ios.js`).
-const ANDROID_INPUT = {
+// `./index.mjs`.
+const INPUT = {
   loader: path.join(__dirname, "loader.mjs"),
   index: path.join(__dirname, "index.js"),
-};
-
-// iOS uses a thin entry that imports `lib/install-polywasm.js` first
-// so polywasm replaces the absent `globalThis.WebAssembly` before the
-// shared `index.js` (and undici through the maps plugin) is evaluated.
-const IOS_INPUT = {
-  loader: path.join(__dirname, "loader.mjs"),
-  index: path.join(__dirname, "index.ios.js"),
 };
 
 const sharedOutput: OutputOptions = {
@@ -277,12 +242,8 @@ const sharedOutput: OutputOptions = {
 };
 
 /**
- * Three outputs from the same source tree: Android debug, Android release, and iOS.
- * Android gets the full bundle — its nodejs-mobile build permits JIT, so undici
- * (and therefore the maps fastify plugin) loads cleanly. iOS uses a wrapper
- * entry (`index-ios.js`) that installs polywasm as `globalThis.WebAssembly`
- * before the shared `index.js` runs, so undici can compile its non-SIMD
- * llhttp wasm under nodejs-mobile's jitless V8.
+ * Two outputs from the same source tree and the same entries: Android and
+ * iOS. They differ only in the `__loadAddon` banner.
  *
  * Each output's `banner` defines `__loadAddon(name, version)` with the
  * platform-appropriate `process.dlopen` target — Android does
@@ -295,39 +256,12 @@ const sharedOutput: OutputOptions = {
 // Per-config (rather than one shared Map) so a stale entry from a
 // previous output can't bleed across — rolldown runs the configs
 // sequentially.
-const androidDebugDebugIds = new Map<string, string>();
 const androidMainDebugIds = new Map<string, string>();
 const iosDebugIds = new Map<string, string>();
 
 const config: RolldownOptions[] = [
   {
-    input: ANDROID_INPUT,
-    ...sharedInput,
-    output: {
-      ...sharedOutput,
-      dir: ANDROID_OUT_DEBUG,
-      banner: androidAddonLoaderBanner,
-      // Android debug does not minify the bundle.
-      minify: false,
-    },
-    plugins: [
-      cleanOutputDirPlugin(ANDROID_OUT_DEBUG),
-      ...buildPlugins({
-        platform: "android",
-        outDir: ANDROID_OUT_DEBUG,
-        debugIdMap: androidDebugDebugIds,
-      }),
-      // Debug output keeps its `.map` colocated with the bundle (no
-      // relocate). `src/debug/` is merged only into debug variants, so the
-      // map ships in debug APKs but never in release. With native passing
-      // `--enable-source-maps` under `BuildConfig.DEBUG`, Node remaps
-      // backend stacks in-process — symbolicated errors reach Sentry with
-      // no upload or auth token. Release uses `src/main` (relocated +
-      // consumer-uploaded).
-    ],
-  },
-  {
-    input: ANDROID_INPUT,
+    input: INPUT,
     ...sharedInput,
     output: {
       ...sharedOutput,
@@ -338,9 +272,9 @@ const config: RolldownOptions[] = [
     plugins: [
       cleanOutputDirPlugin(ANDROID_OUT_MAIN),
       ...buildPlugins({
-        platform: "android",
         outDir: ANDROID_OUT_MAIN,
         debugIdMap: androidMainDebugIds,
+        maskGzExtensions: true,
       }),
       relocateSourcemapsPlugin(
         ANDROID_OUT_MAIN,
@@ -350,7 +284,7 @@ const config: RolldownOptions[] = [
     ],
   },
   {
-    input: IOS_INPUT,
+    input: INPUT,
     ...sharedInput,
     output: {
       ...sharedOutput,
@@ -361,7 +295,6 @@ const config: RolldownOptions[] = [
     plugins: [
       cleanOutputDirPlugin(IOS_OUT),
       ...buildPlugins({
-        platform: "ios",
         outDir: IOS_OUT,
         debugIdMap: iosDebugIds,
       }),

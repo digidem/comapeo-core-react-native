@@ -9,6 +9,7 @@ import { downloadPrebuilds } from "./lib/prebuilds.ts";
 import { packageAndroidJniLibs } from "./lib/android-jni.ts";
 import { packageIosFrameworks } from "./lib/ios-frameworks.ts";
 import { audit16kAlignment } from "./lib/check-16k-alignment.ts";
+import { auditAndroidMinApi } from "./lib/check-android-min-api.ts";
 
 // ------------------------------------------------
 // Paths
@@ -21,10 +22,6 @@ const BACKEND_SRC_DIR = join(PROJECT_ROOT, "backend");
 // targets. Rolldown writes the bundled JS + static assets directly here
 // (see `backend/rolldown.config.ts`); the per-platform packagers below
 // fill in the native-binary side.
-const ANDROID_DEBUG_NODEJS_PROJECT_DIR = join(
-  PROJECT_ROOT,
-  "android/src/debug/assets/nodejs-project",
-);
 const ANDROID_MAIN_NODEJS_PROJECT_DIR = join(
   PROJECT_ROOT,
   "android/src/main/assets/nodejs-project",
@@ -37,24 +34,12 @@ const IOS_NODEJS_PROJECT_DIR = join(PROJECT_ROOT, "ios/nodejs-project");
 // resource trees so they ship in the npm tarball but stay out of the
 // APK/IPA. The relocate-sourcemaps rolldown plugin moves `*.map` here
 // after writeBundle. Consumed by `comapeo-rn-upload-sourcemaps` at
-// the consumer's CI step.
-//
-// The Android *debug* output has no relocation target: its map stays
-// colocated with the bundle in `src/debug/assets/nodejs-project/` (shipped
-// only in debug variants) so Node can remap stacks in-process. See
-// `backend/rolldown.config.ts`.
+// the consumer's CI step and by `comapeo-rn-symbolicate` locally.
 const ANDROID_MAIN_SOURCEMAPS_DIR = join(
   PROJECT_ROOT,
   "android/src/main/nodejs-sourcemaps",
 );
-// iOS maps are laid out under a `nodejs-project/` dir so the Debug-only
-// `ComapeoCoreSourcemaps` companion pod can ship them as a `nodejs-project`
-// resource that merges next to the bundle in the app (see that podspec and
-// `app.plugin.js`'s `withDebugSourcemapsIos`).
-const IOS_SOURCEMAPS_DIR = join(
-  PROJECT_ROOT,
-  "ios/nodejs-sourcemaps/nodejs-project",
-);
+const IOS_SOURCEMAPS_DIR = join(PROJECT_ROOT, "ios/nodejs-sourcemaps");
 // One xcframework per native module instance. CocoaPods picks them up
 // via `vendored_frameworks` in ComapeoCore.podspec; Xcode's standard
 // Embed & Sign phase places + codesigns them into <App>.app/Frameworks/
@@ -75,8 +60,9 @@ const IOS_FRAMEWORKS_WORK_DIR = join(SCRATCH_DIR, "frameworks");
 rmSync(SCRATCH_DIR, { force: true, recursive: true });
 
 // 1. Native module ABI is read from the libnode header laid down by
-//    `npm run download:nodejs-mobile`. Used to pin non-NAPI prebuild
-//    URLs (better-sqlite3 today).
+//    `npm run download:nodejs-mobile`. Every module is NAPI as of
+//    better-sqlite3 13, so nothing consumes this today — `downloadPrebuilds`
+//    discards it per-pair when `usesNapi`. Kept for the next raw-V8 addon.
 const { abi: NODE_ABI } = readNodeJsMobileVersions();
 
 // 2. Enumerate every concrete (name, version) pair of native modules
@@ -95,7 +81,6 @@ await $({
   stdio: "inherit",
   env: {
     ...process.env,
-    OUTPUT_DIR_ANDROID_DEBUG: ANDROID_DEBUG_NODEJS_PROJECT_DIR,
     OUTPUT_DIR_ANDROID_MAIN: ANDROID_MAIN_NODEJS_PROJECT_DIR,
     OUTPUT_DIR_IOS: IOS_NODEJS_PROJECT_DIR,
     SOURCEMAPS_DIR_ANDROID_MAIN: ANDROID_MAIN_SOURCEMAPS_DIR,
@@ -132,18 +117,25 @@ await audit16kAlignment({
   cwd: PROJECT_ROOT,
 });
 
+// 6b. Audit that every Android .so works on our minSdkVersion. A library
+//     built for a newer Android version crashed CoMapeo 13.1 on Android 8.
+await auditAndroidMinApi({
+  roots: [ANDROID_JNILIBS_DIR, ANDROID_LIBNODE_DIR].filter(existsSync),
+  cwd: PROJECT_ROOT,
+});
+
 // 7. iOS: wrap each (name, version) as `<name>__<version>.xcframework`
-//    (device + lipo'd simulator slices). Embed & Sign at app build
+//    (device + simulator slices). Embed & Sign at app build
 //    time; bundled JS loads it via `process.dlopen` against
 //    `<App>.app/Frameworks/<key>.framework/<key>`.
 //
-//    `xcodebuild`, `lipo`, and `install_name_tool` are macOS-only Xcode
+//    `xcodebuild` and `install_name_tool` are macOS-only Xcode
 //    command-line tools, so this whole pass is gated on
 //    `process.platform`. Linux CI runners (Android workflow) skip it
 //    cleanly — they don't consume `ios/Frameworks/`.
 if (process.platform !== "darwin") {
   console.log(
-    "Skipping iOS xcframework wrapping — requires macOS Xcode toolchain (xcodebuild/lipo/install_name_tool). " +
+    "Skipping iOS xcframework wrapping — requires macOS Xcode toolchain (xcodebuild/install_name_tool). " +
       `Current platform: ${process.platform}.`,
   );
 } else {

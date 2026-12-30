@@ -31,7 +31,7 @@ This module is the bridge that lets `comapeo-mobile` use `@comapeo/core` (a Node
 
 The module runs CoMapeo Core inside an embedded Node.js runtime and talks to the React Native layer over Unix domain sockets carrying length-prefixed JSON frames. The process model differs per platform:
 
-- **Android** — dual-process: the UI runs in the main app process and Node.js runs in a separate `:ComapeoCore` `dataSync` foreground service, so sync survives backgrounding.
+- **Android** — dual-process: the UI runs in the main app process and Node.js runs in a separate `:ComapeoCore` `connectedDevice` foreground service, so sync survives backgrounding.
 - **iOS** — in-process on a dedicated thread (`nodejs-mobile`'s `NodeMobileStartNode`, which is **once-per-process**): Node.js starts on first foreground, stays alive across background/foreground transitions, and stops only on `applicationWillTerminate`.
 
 Two sockets carry the traffic: `comapeo.sock` (main RPC, surfaced as `messagePort` in JS) and `control.sock` (lifecycle signals — `started`, `ready`, `shutdown`).
@@ -83,6 +83,13 @@ npm run open:android # open the integration app in Android Studio
 ```
 
 `npm install` alone does **not** build the embedded backend — run `npm run setup` (or `npm run backend:build`) before any native build. Per-layer test scripts (`test:swift`, `test:android`, `test:android:unit`, `test:ios`, `backend:test`) and the e2e scripts (`e2e:ios` / `e2e:android` Release build, then `e2e:test`) are documented in [`CONTRIBUTING.md`](./CONTRIBUTING.md#tests).
+
+### Updating `@comapeo/core`
+
+1. Pull the latest `main`, then branch: `git checkout main && git pull && git checkout -b chore/comapeo-core-X.Y.Z`
+2. Bump the version in `backend/package.json` (the embedded runtime) and `apps/e2e/package.json` (the e2e test app).
+3. `npm install` in each directory to update lockfiles.
+4. Commit with `core` in the message (e.g. `chore: bump core to 7.7.0`). CI rebuilds the backend bundle; no local rebuild needed.
 
 ## Testing
 

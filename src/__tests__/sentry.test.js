@@ -26,6 +26,7 @@ describe("initSentry", () => {
   let configUserId;
   let isInitializedFlag;
   let initSpy;
+  const rpcTimeoutDetails = new WeakMap();
   let setUserSpy;
   let setTagSpy;
   let setContextSpy;
@@ -65,6 +66,7 @@ describe("initSentry", () => {
 
     jest.doMock("../ComapeoCoreModule", () => ({
       state: { addListener: jest.fn() },
+      rpcTimeoutDetails,
       readSentryConfig: () => ({
         dsn: configDsn,
         environment: "test",
@@ -344,6 +346,29 @@ describe("initSentry", () => {
     expect(result.data.url).toBe("https://cloud.comapeo.app");
   });
 
+  test("beforeSend tags a captured RPC timeout with its method and the backend state", () => {
+    const error = new Error("Server timed out");
+    rpcTimeoutDetails.set(error, {
+      method: "$member.getMany",
+      backendState: "STARTED",
+      backendStateChanged: false,
+    });
+    const { initSentry } = require("../sentry");
+    initSentry();
+    const beforeSend = initSpy.mock.calls[0][0].beforeSend;
+
+    const tagged = beforeSend({ tags: { existing: "1" } }, { originalException: error });
+    expect(tagged.tags).toEqual({
+      existing: "1",
+      "comapeo.rpc.method": "$member.getMany",
+      "comapeo.rpc.backend_state": "STARTED",
+      "comapeo.rpc.backend_state_changed": "false",
+    });
+
+    const other = beforeSend({}, { originalException: new Error("boom") });
+    expect(other.tags).toBeUndefined();
+  });
+
   test("beforeSend drops the event when host returns null", () => {
     const hostBeforeSend = jest.fn(() => null);
     const { initSentry } = require("../sentry");
@@ -362,6 +387,12 @@ describe("initSentry", () => {
     const tagKeys = setTagSpy.mock.calls.map((c) => c[0]);
     expect(tagKeys).toEqual(
       expect.arrayContaining(["proc", "layer", "comapeo.rn"]),
+    );
+    // `comapeo.rn.sha` rides along only when built from a git checkout —
+    // a tarball build has no SHA and must not emit an empty tag.
+    const { COMAPEO_MODULE_GIT_SHA } = require("../version");
+    expect(tagKeys.includes("comapeo.rn.sha")).toBe(
+      Boolean(COMAPEO_MODULE_GIT_SHA),
     );
     expect(setContextSpy).toHaveBeenCalledWith(
       "comapeoBackend",

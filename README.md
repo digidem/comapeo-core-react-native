@@ -112,9 +112,11 @@ etc.).
 You don't have to wait for `STARTED` to call it. Calls made before the backend
 is ready are buffered and resolve once it starts. Every call has a 30s timeout,
 so a call that gets no answer — the backend failed to boot, hit `ERROR`, or the
-process isn't running — rejects rather than hanging (in-flight calls may reject
-sooner when the transport closes). On `ERROR` the backend is not restarted
-automatically; observe `state` and recover as appropriate.
+process isn't running — rejects with `RPC_TIMEOUT` rather than hanging. The one
+exception is `project.$member.invite()`, which resolves only when the invitee
+responds and so has no timeout: if the backend dies while an invite is pending,
+that call never settles. On `ERROR` the backend is not restarted automatically;
+observe `state` and recover as appropriate.
 
 ```ts
 import { comapeo } from "@comapeo/core-react-native";
@@ -168,6 +170,30 @@ Starting the service does not require the grant: if it's missing, the service
 still starts (without a visible notification). If you already request
 `POST_NOTIFICATIONS` via `expo-notifications`, you don't need these helpers. See
 [`docs/ForegroundService.md`](docs/ForegroundService.md) for the rationale.
+
+### Foreground-service notification wording (Android)
+
+The ongoing notification tells the user the backend is still running. Its
+title and body are yours to set, and translate, from JS:
+
+```ts
+import { setServiceNotification } from "@comapeo/core-react-native";
+
+await setServiceNotification({
+  title: t("backgroundSync.title"),
+  body: t("backgroundSync.body"),
+});
+```
+
+Call it at startup and whenever the in-app language changes. The module
+persists the last value, so the next cold start shows it before JS runs. A
+field you omit falls back to the module's default ("Running in the background"
+/ "Sync with connected devices continues in the background", shipped in
+English, Spanish and Portuguese by system locale). The notification channel's
+name and description appear in system Settings, which the phone renders in its
+system language, so the module owns those and translates them the same way.
+The notification is silent, has no actions and, on Android 8 and later, never
+badges the app icon; on iOS the call is a no-op.
 
 ## Map Server
 
@@ -355,20 +381,23 @@ SENTRY_AUTH_TOKEN=… npx comapeo-rn-upload-sourcemaps \
   --org your-org --project your-project
 ```
 
-Run it from your release CI (after `eas build`, or wherever you build the app).
 Re-uploading is idempotent (Sentry de-dupes by debug ID). The CLI finds
 `@sentry/cli` via `@sentry/react-native`'s dependency chain — if you don't have
 `@sentry/react-native` installed, add `@sentry/cli` to your devDependencies.
-`--targets <list>` restricts the upload to a subset of
-`android-main, ios`; `--url` points at self-hosted Sentry;
-`SENTRY_ORG` / `SENTRY_PROJECT` work in place of the flags.
+`--targets <list>` restricts the upload to a subset of `android-main, ios`;
+`--url` points at self-hosted Sentry; `SENTRY_ORG` / `SENTRY_PROJECT` work in
+place of the flags.
 
-Only **release** builds need this upload. Debug builds ship the backend
-sourcemap alongside the bundle and enable Node's `--enable-source-maps`, so
-backend errors are symbolicated in-process — no upload or Sentry auth token
-required. In release builds the maps live in sibling `nodejs-sourcemaps/`
-directories (not under the bundled `nodejs-project/` assets), so they are
-**not** shipped inside your release APK/IPA.
+The maps live in sibling `nodejs-sourcemaps/` directories (not under the bundled
+`nodejs-project/` assets), so they are **not** shipped inside your APK/IPA. The
+backend runs without Node's `--enable-source-maps` in every variant — measured
+on Node 18, that flag re-parsed the entire map on every error stack and could
+wedge the event loop for tens of seconds on a low-end device. To remap a stack
+you have in a terminal rather than in Sentry:
+
+```sh
+adb logcat -d | npx comapeo-rn-symbolicate
+```
 
 #### JS bundle sourcemaps and native debug symbols (your app)
 

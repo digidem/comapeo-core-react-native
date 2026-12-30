@@ -53,6 +53,16 @@ const val DEFAULT_CONFIG_FILENAME = "comapeo-default-config.comapeocat"
 // `defaultOnlineStyleUrl`. Forwarded to the backend as the 5th argv
 // positional; absent → backend uses its built-in default.
 const val META_DEFAULT_ONLINE_STYLE_URL = "com.comapeo.core.map.defaultOnlineStyleUrl"
+// Android's asset merger gunzips any asset whose last extension is `.gz` and
+// drops that extension, with no way to opt out, so the backend build masks
+// those names with this suffix. See `maskGzExtensionsIn` in
+// backend/rolldown.config.ts — keep the two in sync.
+const val ANDROID_GZ_MASK = ".keepgz"
+
+/** Undoes the backend build's `.gz` masking: `x.pbf.gz.keepgz` -> `x.pbf.gz`. */
+fun extractedAssetName(assetName: String): String =
+    if (assetName.endsWith(".gz$ANDROID_GZ_MASK")) assetName.removeSuffix(ANDROID_GZ_MASK)
+    else assetName
 
 /** Bound on `ipcDeferred.await()` in [sendErrorNativeFrame] so a never-completing
  *  deferred (FGS failed before NodeJSIPC was constructed) doesn't pin a coroutine. */
@@ -109,10 +119,10 @@ class NodeJSService(
      * unexpected exit (native-addon crash, `process.abort()`) derives to ERROR
      * rather than STOPPED.
      */
-    sealed class NodeRuntimeState {
-        object NotRunning : NodeRuntimeState()
-        object Running : NodeRuntimeState()
-        data class Exited(val code: Int, val reason: ExitReason) : NodeRuntimeState()
+    sealed class NodeRuntimeState(val label: String) {
+        object NotRunning : NodeRuntimeState("NotRunning")
+        object Running : NodeRuntimeState("Running")
+        data class Exited(val code: Int, val reason: ExitReason) : NodeRuntimeState("Exited")
     }
 
     enum class ExitReason {
@@ -127,12 +137,12 @@ class NodeJSService(
      * the same slot). `Unknown` = no frames yet; `ControlBound` = saw `started`,
      * awaiting init→ready.
      */
-    sealed class BackendState {
-        object Unknown : BackendState()
-        object ControlBound : BackendState()
-        object Ready : BackendState()
-        object Stopping : BackendState()
-        data class Error(val phase: String, val message: String) : BackendState()
+    sealed class BackendState(val label: String) {
+        object Unknown : BackendState("Unknown")
+        object ControlBound : BackendState("ControlBound")
+        object Ready : BackendState("Ready")
+        object Stopping : BackendState("Stopping")
+        data class Error(val phase: String, val message: String) : BackendState("Error")
     }
 
     /**
@@ -194,6 +204,13 @@ class NodeJSService(
     @Volatile
     var onStateChange: ((State) -> Unit)? = null
 
+    /** Fingerprint of the rootkey this boot shipped on the init frame, kept so
+     *  an inbound `master-key` frame can be bound to it after the rootkey
+     *  itself has been zeroed. Not secret (a truncated hash), so it lives for
+     *  the process lifetime. */
+    @Volatile
+    private var pendingRootKeyFingerprint: ByteArray? = null
+
     /** Atomic state container — `getAndUpdate` is a CAS loop, so the
      *  `(nodeRuntime, backendState, stopRequested, state, lastError)` tuple is always coherent. */
     private val stateFlow = MutableStateFlow(ComponentSnapshot())
@@ -210,6 +227,9 @@ class NodeJSService(
 
         @JvmStatic
         external fun initialize(dataDir: String)
+
+        @JvmStatic
+        external fun setEnv(name: String, value: String)
 
         @JvmStatic
         external fun startNodeWithArguments(args: Array<String>): Int
@@ -244,7 +264,7 @@ class NodeJSService(
                         // applyAndEmit captures the ERROR derived from a bad disconnect — crumb only here.
                         logCrumb(
                             SentryCategories.IPC,
-                            "control IPC: ${ipcState.javaClass.simpleName}",
+                            "control IPC: ${ipcState.label}",
                             level = if (ipcState is NodeJSIPC.State.Error) "warning" else "info",
                             data = if (ipcState is NodeJSIPC.State.Error) {
                                 mapOf("error" to (ipcState.exception.message ?: ipcState.exception.javaClass.simpleName))
@@ -315,8 +335,8 @@ class NodeJSService(
                 data = mapOf(
                     "from" to prev.state.name,
                     "to" to committed.state.name,
-                    "backendState" to committed.backendState.javaClass.simpleName,
-                    "nodeRuntime" to committed.nodeRuntime.javaClass.simpleName,
+                    "backendState" to committed.backendState.label,
+                    "nodeRuntime" to committed.nodeRuntime.label,
                     "stopRequested" to committed.stopRequested,
                 ),
             )
@@ -353,6 +373,44 @@ class NodeJSService(
         startupWatchdogJob.getAndSet(null)?.cancel()
     }
 
+    /**
+     * Environment node inherits from this process. Must run before
+     * [startNodeWithArguments]: `NODE_COMPILE_CACHE` is read while the
+     * Environment is created, so setting it from JS would be too late.
+     *
+     * An Android app process has no `TMPDIR`, and there is no `/tmp` for
+     * `os.tmpdir()` to fall back to, so anything writing there fails with
+     * ENOENT. `NODE_COMPILE_CACHE` is V8's on-disk code cache; the backend
+     * flushes it at `ready` rather than leaving it to node's exit hook, which
+     * the low-memory killer routinely denies us.
+     *
+     * Both live under `cacheDir`: regenerable, and reclaimable under storage
+     * pressure. A variable is left unset rather than pointed at a directory we
+     * failed to create — node falling back to its own default beats handing it
+     * a path that ENOENTs on first use.
+     */
+    private fun applyNodeEnvironment() {
+        // `mkdirs()` returns false when the directory already exists, so the
+        // result to trust is `isDirectory`, not the return value.
+        fun ensureDir(name: String): File? {
+            val dir = File(cacheDir, name)
+            dir.mkdirs()
+            if (dir.isDirectory) return dir
+            logCapture(
+                SentryCategories.BOOT,
+                "could not create node $name dir; leaving its env var unset",
+                level = "warning",
+                tags = mapOf("dir" to name),
+            )
+            return null
+        }
+
+        ensureDir("tmp")?.let { setEnv("TMPDIR", it.absolutePath) }
+        ensureDir("node-compile-cache")?.let {
+            setEnv("NODE_COMPILE_CACHE", it.absolutePath)
+        }
+    }
+
     /** Positionals are read by backend/index.js; `--sentry*` flags by backend/loader.mjs. */
     private fun buildBackendArgs(entryPath: String): Array<String> {
         // 4th positional: default config path, or "" when the app bundled
@@ -364,15 +422,6 @@ class NodeJSService(
         val defaultOnlineStyleUrl =
             SentryConfig.readApplicationMetaDataString(this, META_DEFAULT_ONLINE_STYLE_URL) ?: ""
         val args = mutableListOf("node")
-        // Debug builds ship the backend's `.map` colocated with the bundle
-        // (src/debug only). `--enable-source-maps` (a Node runtime flag, so
-        // it must precede the script path) makes Node remap stacks to
-        // original positions in-process, so Sentry events are symbolicated
-        // without a map upload. Release builds omit it and rely on
-        // consumer-uploaded maps (debug-ID matched, symbolicated by Sentry).
-        if (BuildConfig.DEBUG) {
-            args += "--enable-source-maps"
-        }
         args += listOf(
             entryPath,
             comapeoSocketFile.absolutePath,
@@ -517,6 +566,8 @@ class NodeJSService(
                     bootSpans["node-spawn"] = it
                 }
 
+                withContext(Dispatchers.IO) { applyNodeEnvironment() }
+
                 val exitCode = startNodeWithArguments(
                     buildBackendArgs(jsFile.absolutePath)
                 )
@@ -650,6 +701,10 @@ class NodeJSService(
                     it.copy(backendState = BackendState.Error(frame.phase, frame.message))
                 }
             }
+            is ControlFrame.MasterKey -> {
+                logCrumb(SentryCategories.CONTROL, "received: master-key")
+                storeMasterKey(frame.base64)
+            }
             is ControlFrame.SentryEvent -> {
                 SentryFgsBridge.captureEventJson(frame.payloadJson)
             }
@@ -670,8 +725,10 @@ class NodeJSService(
     }
 
     /**
-     * Reads the rootkey, base64-encodes, and ships the init frame on the control
-     * socket. Failures transition to ERROR and forward `error-native` to Node so
+     * Reads the rootkey (plus the cached master key, when the cache has one),
+     * base64-encodes,
+     * and ships the init frame on the control socket. Rootkey failures alone are
+     * fatal: they transition to ERROR and forward `error-native` to Node so
      * the main-app process sees the same phase via re-broadcast. The node thread
      * is left alive — recovery (restart FGS, prompt user, …) is the application's
      * responsibility, exposed via the JS `stateChange` event.
@@ -684,8 +741,9 @@ class NodeJSService(
         if (rootkeyLoadSpan != null) {
             bootSpans["rootkey-load"] = rootkeyLoadSpan
         }
+        val store = RootKeyStore(applicationContext)
         val rootKeyBytes: ByteArray = try {
-            val result = RootKeyStore(applicationContext).loadOrInitialize()
+            val result = store.loadOrInitialize()
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.setSpanData(sp, "generated", result.generated)
                 SentryFgsBridge.finishSpan(sp, "ok")
@@ -714,12 +772,78 @@ class NodeJSService(
             }
             return
         }
-        val b64 = Base64.encodeToString(rootKeyBytes, Base64.NO_WRAP)
+        val masterKeyBytes = try {
+            store.loadMasterKey(rootKeyBytes)
+        } catch (t: Throwable) {
+            // Class name only: nothing about the keys reaches a log line.
+            logCrumb(
+                SentryCategories.BOOT,
+                "master key cache read threw (${t.javaClass.simpleName}), continuing uncached",
+                level = "warning",
+            )
+            null
+        }
+        val rootKeyB64 = Base64.encodeToString(rootKeyBytes, Base64.NO_WRAP)
+        pendingRootKeyFingerprint = RootKeyStore.fingerprintOf(rootKeyBytes)
         rootKeyBytes.fill(0)
-        val frame = "{\"type\":\"init\",\"rootKey\":\"$b64\"}"
+        val frame = if (masterKeyBytes == null) {
+            "{\"type\":\"init\",\"rootKey\":\"$rootKeyB64\"}"
+        } else {
+            val masterKeyB64 = Base64.encodeToString(masterKeyBytes, Base64.NO_WRAP)
+            masterKeyBytes.fill(0)
+            "{\"type\":\"init\",\"rootKey\":\"$rootKeyB64\",\"masterKey\":\"$masterKeyB64\"}"
+        }
         serviceScope.launch {
             ipcDeferred.await().sendMessage(frame)
             logCrumb(SentryCategories.BOOT, "init frame sent")
+        }
+    }
+
+    /**
+     * Caches the master key the backend derived this boot so the next init
+     * frame can carry it. Never fatal: a dropped frame costs the next boot a
+     * derivation.
+     *
+     * The write runs off the receive path — a StrongBox encrypt plus a
+     * synchronous `commit()` can outlast the `ready` frame that follows this
+     * one on a cache-miss boot.
+     */
+    private fun storeMasterKey(base64: String) {
+        val fingerprint = pendingRootKeyFingerprint
+        if (fingerprint == null) {
+            logCrumb(
+                SentryCategories.BOOT,
+                "master-key frame arrived before the init frame, dropping",
+                level = "warning",
+            )
+            metricCount(
+                RootKeyStore.METRIC_MASTERKEY_STORE,
+                mapOf("outcome" to "no-fingerprint"),
+            )
+            return
+        }
+        val masterKeyBytes = MasterKeyFrame.decode(base64)
+        if (masterKeyBytes == null) {
+            // Length only: the payload is the key.
+            logCrumb(
+                SentryCategories.BOOT,
+                "master-key frame failed validation (${base64.length} chars), dropping",
+                level = "warning",
+            )
+            metricCount(
+                RootKeyStore.METRIC_MASTERKEY_STORE,
+                mapOf("outcome" to "invalid-frame"),
+            )
+            return
+        }
+        serviceScope.launch {
+            withContext(Dispatchers.IO) {
+                try {
+                    RootKeyStore(applicationContext).storeMasterKey(masterKeyBytes, fingerprint)
+                } finally {
+                    masterKeyBytes.fill(0)
+                }
+            }
         }
     }
 
@@ -869,12 +993,13 @@ class NodeJSService(
     private suspend fun copyAssetFolder(srcDirname: String, destDir: File): Unit = coroutineScope {
         assets.list(srcDirname)?.forEach { file ->
             val srcPath = "$srcDirname/$file"
-            val destFile = File(destDir, file)
 
             if (assets.list(srcPath)?.isNotEmpty() == true) {
+                val destFile = File(destDir, file)
                 destFile.mkdirs()
                 copyAssetFolder(srcPath, destFile)
             } else {
+                val destFile = File(destDir, extractedAssetName(file))
                 destFile.parentFile?.mkdirs()
                 assets.open(srcPath).use { input ->
                     destFile.outputStream().use { output ->

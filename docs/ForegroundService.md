@@ -4,18 +4,28 @@ The NodeJS (which runs CoMapeo Core) is run in a foreground service in a
 separate process. This allows it to continue running even when the app is in the
 background or killed by the system.
 
-### `dataSync` foreground service type
+### `connectedDevice` foreground service type
 
-According to the Android documentation, the
-[`dataSync` foreground service type](https://developer.android.com/develop/background-work/services/fgs/service-types#data-sync)
-is appropriate for data transfer operations, such as:
+The service runs as a
+[`connectedDevice` foreground service](https://developer.android.com/develop/background-work/services/fgs/service-types#connected-device),
+which Android recommends for transferring data to a locally connected device,
+including over a local network. CoMapeo Core syncs with other devices over the
+local network, which fits this type better than `dataSync` (uploads, downloads,
+backup, and device-to-cloud transfer).
 
-- Data upload or download
-- Backup-and-restore operations
-- Import or export operations
-- Fetch data
-- Local file processing
-- Transfer data between a device and the cloud over a network
+On Android 14 (API level 34) and above, a `connectedDevice` service must hold
+`FOREGROUND_SERVICE_CONNECTED_DEVICE` and meet at least one prerequisite. The
+module declares `CHANGE_WIFI_MULTICAST_STATE`, a normal permission granted at
+install, so no runtime prompt is needed. Without a prerequisite,
+`startForeground` throws a `SecurityException` and the backend does not start.
+
+Unlike `dataSync`, `connectedDevice` services have no Android 15 time limit
+(the 6 hours per 24 hours cap applies only to `dataSync` and
+`mediaProcessing`), so the service does not need to handle
+`Service.onTimeout`.
+
+Apps published on Google Play must complete the foreground service declaration
+for `connectedDevice` in the Play Console.
 
 ### Notification permission (Android 13+)
 
@@ -71,6 +81,34 @@ visible notification and may be deprioritised by the system. The service logs
 the missing grant (visible in diagnostics) and never crashes on the missing-
 permission path. Request the permission to keep the service running reliably in
 the background.
+
+### The notification
+
+The service's notification is a status indicator saying the backend is still
+running so sync with connected devices can continue. Recent versions of Android
+will close the backend sooner if no notification is showing. It is posted at low
+importance, silent, ongoing, with no actions and `setShowBadge(false)` so
+launchers never show a dot or count for it.
+
+The title and body come from the host app, because the in-app language is often
+different to the phone's: the last value passed to `setServiceNotification` is
+persisted by the main process. If the host never calls
+`setServiceNotification`, the notification falls back to the module's
+`comapeo_core_notification_*` string resource, shipped in English, Spanish and
+Portuguese.
+
+The channel name and description appear in system Settings, which the phone
+renders in its system language, so the module owns them as per-locale resources
+and the host cannot set them.
+
+`setServiceNotification` persists first, then re-sends `USER_FOREGROUND` with
+the wording attached — only while the app is foregrounded, since a background
+`startForegroundService` throws in the caller on API 31+. The wording has its
+own prefs file that only the main process writes, and the write and the
+lifecycle listener's read each hold the same lock with their send, so no
+intent can carry a torn or older snapshot. `startService()`
+re-posts the notification even when the backend is already running, so that
+intent is enough to refresh the shade.
 
 ### User-initiated stopping
 
@@ -151,35 +189,3 @@ once-per-process and survives background/foreground (it stops only on
 relaunch** (the user closing and reopening the app, or the OS terminating it). There
 is no separate process to self-terminate. Host crash-recovery UI on iOS should ask
 the user to fully close and reopen the app.
-
-### Timeout behavior
-
-The system permits `dataSync` foreground services to run for a total of 6 hours
-in a 24-hour period, after which the system calls the running service's
-`Service.onTimeout(int, int)` method (introduced in Android 15).
-
-If the service does not call `Service.stopSelf()` within a few seconds of when
-the system calls `Service.onTimeout(int, int)`, the system throws an internal
-exception. The exception is logged in Logcat with the following message:
-
-```
-Fatal Exception: android.app.RemoteServiceException: "A foreground service of
-type [service type] did not stop within its timeout: [component name]"
-```
-
-When the user brings the app to the foreground, the timer resets.
-
-### Testing timeout behavior
-
-Enable timeouts (on a device running Android 15 or higher) by executing the
-following command in a terminal:
-
-```bash
-adb shell am compat enable FGS_INTRODUCE_TIME_LIMITS PACKAGE_NAME
-```
-
-Adjust the timeout period:
-
-```bash
-adb shell device_config put activity_manager data_sync_fgs_timeout_duration duration-in-milliseconds
-```

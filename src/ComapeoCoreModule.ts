@@ -7,8 +7,9 @@ import {
   type MessageErrorEventPayload,
   type MessageEventPayload,
   type NotificationPermissionResponse,
+  type ServiceNotificationContent,
   type StateChangeEventPayload,
-} from "./ComapeoCore.types";
+} from "./ComapeoCore.types.js";
 import type { MessagePortLike } from "rpc-reflector";
 import {
   createComapeoCoreClient,
@@ -21,8 +22,8 @@ import * as Sentry from "@sentry/react-native";
 // `@sentry/react-native@7`; `@sentry/core` is a direct dep of RN so
 // the import is safe.
 import { getTraceData, startNewTrace } from "@sentry/core";
-import type { SentryInitConfig } from "./sentry";
-import { rpcClientMetric, rpcStatusFor } from "./sentry-metrics";
+import type { SentryInitConfig } from "./sentry.js";
+import { rpcClientMetric, rpcStatusFor } from "./sentry-metrics.js";
 
 // `onRequestHook` request type derived from `createComapeoCoreClient` so
 // any hook-signature change up-stream is a compile error here. The
@@ -114,6 +115,11 @@ declare class ComapeoCoreModule extends NativeModule<ComapeoCoreModuleEvents> {
    * `granted` without prompting.
    */
   requestNotificationPermissionsAsync(): Promise<NotificationPermissionResponse>;
+  /**
+   * Persist the foreground-service notification wording and apply it to the
+   * running service. Android only; a no-op on iOS.
+   */
+  setServiceNotification(content: ServiceNotificationContent): Promise<void>;
 }
 
 // This call loads the native module object from the JSI.
@@ -241,6 +247,22 @@ export function requestNotificationPermissionsAsync(): Promise<NotificationPermi
   );
 }
 
+/**
+ * Set the wording of the Android foreground-service notification. Call it
+ * at startup and whenever the app's language changes; the module persists
+ * the last value, so the next cold start shows it from the first frame.
+ * Omitted fields fall back to the module defaults; passing `{}` resets to
+ * them. See `docs/ForegroundService.md`.
+ *
+ * No-op on iOS and where the native module lacks the method (test
+ * contexts), so host code never has to branch on platform.
+ */
+export function setServiceNotification(
+  content: ServiceNotificationContent,
+): Promise<void> {
+  return nativeModule.setServiceNotification?.(content) ?? Promise.resolve();
+}
+
 type MessagePortEvents = {
   message: (event: { data: JsonValue }) => void;
 };
@@ -304,13 +326,26 @@ const noop = () => {};
 // ran still get traced; the `!parentSpan` short-circuit is the no-op
 // path. The trace headers it injects on `request.metadata` are
 // consumed by `backend/lib/comapeo-rpc.js`.
-// 30s aligns with NodeJSService's `startupTimeout` — covers cold-boot
-// RPC calls issued before the backend reaches STARTED (the message port
-// buffers, but rpc-reflector's per-call timer starts on invocation, so
-// the default 5s is shorter than a cold boot). After the watchdog fires,
-// the backend transitions to ERROR and in-flight calls fail via the
-// transport closing, not via this timeout.
+// Covers a cold boot (NodeJSService's 30s `startupTimeout`): rpc-reflector's
+// timer starts on invocation, before the message port has a backend to send to.
 const RPC_TIMEOUT_MS = 30_000;
+// `$member.invite()` resolves only when the invitee responds, so no timer fits.
+const coreRpcTimeout = (method: string[]) =>
+  method.join(".") === "$member.invite" ? Infinity : RPC_TIMEOUT_MS;
+
+export type RpcTimeoutDetails = {
+  method: string;
+  backendState: ComapeoState;
+  backendStateChanged: boolean;
+};
+// Read by the `/sentry` beforeSend to tag a timeout error the host captures.
+export const rpcTimeoutDetails = new WeakMap<object, RpcTimeoutDetails>();
+
+// Lets a timed-out call report whether the backend's state moved while it waited.
+let stateChangeCount = 0;
+nativeModule.addListener("stateChange", () => {
+  stateChangeCount++;
+});
 
 /**
  * `true` if there's an active span whose ROOT span op is meaningful
@@ -347,109 +382,126 @@ const debugTracingEnabled = (() => {
   return prefs.diagnosticsEnabled && prefs.debug;
 })();
 
-export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(messagePort, {
-  timeout: RPC_TIMEOUT_MS,
-  onRequestHook: (request, next) => {
-    // Sentry-not-initialised guard. `isInitialized` lives in `@sentry/core`
-    // and is reachable through the namespace at runtime but isn't on the
-    // public type surface — defensive accessor in case the helper isn't
-    // wired through in older SDK releases.
-    const isInitialized = (
-      Sentry as unknown as {
-        isInitialized?: () => boolean;
-      }
-    ).isInitialized;
-    const sentryUp =
-      typeof isInitialized !== "function" || isInitialized();
-    const method = request.method.join(".");
+export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
+  messagePort,
+  {
+    timeout: coreRpcTimeout,
+    onRequestHook: (request, next) => {
+      // Sentry-not-initialised guard. `isInitialized` lives in `@sentry/core`
+      // and is reachable through the namespace at runtime but isn't on the
+      // public type surface — defensive accessor in case the helper isn't
+      // wired through in older SDK releases.
+      const isInitialized = (
+        Sentry as unknown as {
+          isInitialized?: () => boolean;
+        }
+      ).isInitialized;
+      const sentryUp = typeof isInitialized !== "function" || isInitialized();
+      const method = request.method.join(".");
 
-    // Metrics/tracing only — the hook never captures exceptions. An RPC
-    // rejection is often expected control flow (e.g. NotFound) that the
-    // caller may not want reported; deciding what's report-worthy is the
-    // caller's job, at the call site. The metric layer no-ops when Sentry is
-    // off. Per-RPC traces (below) only run under `debug`.
-    const recordMetric = (start: number, status: string) => {
-      rpcClientMetric(method, status, performance.now() - start);
-    };
-
-    if (!sentryUp || !debugTracingEnabled) {
-      const start = performance.now();
-      const responsePromise = next(request);
-      responsePromise
-        .then(
-          () => recordMetric(start, "ok"),
-          (error: unknown) => recordMetric(start, rpcStatusFor(error)),
-        )
-        .catch(noop);
-      return;
-    }
-
-    const runSpan = () =>
-      Sentry.startSpan(
-        {
-          name: method,
-          op: "rpc.client",
-          forceTransaction: true,
-          attributes: {
-            "rpc.system": "comapeo-ipc",
-            "rpc.method": method,
-          },
-        },
-        async (span) => {
-          const { "sentry-trace": sentryTrace, baggage } = getTraceData({
-            span,
+      // Metrics/tracing only — the hook never captures exceptions. An RPC
+      // rejection is often expected control flow (e.g. NotFound) that the
+      // caller may not want reported; deciding what's report-worthy is the
+      // caller's job, at the call site. The metric layer no-ops when Sentry is
+      // off. Per-RPC traces (below) only run under `debug`.
+      const stateChangesAtCall = stateChangeCount;
+      const recordMetric = (start: number, status: string, error?: unknown) => {
+        const ms = performance.now() - start;
+        if (status !== "timeout") return rpcClientMetric(method, status, ms);
+        const backendState = nativeModule.getState();
+        const backendStateChanged = stateChangeCount !== stateChangesAtCall;
+        if (typeof error === "object" && error !== null) {
+          rpcTimeoutDetails.set(error, {
+            method,
+            backendState,
+            backendStateChanged,
           });
-          const tracedRequest: IpcRequestWithMetadata = sentryTrace
-            ? {
-                ...request,
-                metadata: {
-                  "sentry-trace": sentryTrace,
-                  baggage: baggage ?? "",
-                },
-              }
-            : request;
-          // Record the metric while the span is active so it links to the
-          // trace. Duration is measured around the same round-trip the
-          // span brackets.
-          const start = performance.now();
-          try {
-            // Split the span duration into "sync send" (JSI hop + UDS write
-            // to Node) and "await" (entire round-trip incl. response delivery
-            // back to the JS thread). If the gap between this span and the
-            // Node-side rpc span is dominated by JS-thread contention on
-            // cold boot, `rn.send.syncMs` stays small while total stays high.
-            const sendStart = performance.now();
-            const responsePromise = next(tracedRequest);
-            const sendMs = performance.now() - sendStart;
-            span.setAttribute?.("rn.send.syncMs", sendMs);
-            await responsePromise;
-            span.setStatus?.({ code: 1, message: "ok" });
-            recordMetric(start, "ok");
-          } catch (error) {
-            // Mark the span errored for tracing, but do not capture an issue
-            // — see the metrics-only note on the non-debug path above.
-            span.setStatus?.({ code: 2, message: "internal_error" });
-            recordMetric(start, rpcStatusFor(error));
-          }
-        },
-      );
-    // Mint a fresh trace_id when there's no caller context worth
-    // inheriting. Without `startNewTrace`, every standalone RPC pulls
-    // the trace_id from the isolation-scope's propagation context,
-    // which is set once at SDK init and never rotates — so unrelated
-    // RPC calls (across reloads, even across days) end up sharing
-    // one trace. Skip `app.start.*` parents specifically: the
-    // `appStartIntegration` keeps its transaction open for ~10s
-    // post-launch, which would otherwise sweep any RPC fired during
-    // that window into the App Start trace and make the dashboard
-    // render them as nested under it.
-    if (hasInheritableActiveSpan()) {
-      runSpan();
-    } else {
-      startNewTrace(runSpan);
-    }
+        }
+        rpcClientMetric(method, status, ms, {
+          backend_state: backendState,
+          backend_state_changed: backendStateChanged,
+        });
+      };
+
+      if (!sentryUp || !debugTracingEnabled) {
+        const start = performance.now();
+        const responsePromise = next(request);
+        responsePromise
+          .then(
+            () => recordMetric(start, "ok"),
+            (error: unknown) => recordMetric(start, rpcStatusFor(error), error),
+          )
+          .catch(noop);
+        return;
+      }
+
+      const runSpan = () =>
+        Sentry.startSpan(
+          {
+            name: method,
+            op: "rpc.client",
+            forceTransaction: true,
+            attributes: {
+              "rpc.system": "comapeo-ipc",
+              "rpc.method": method,
+            },
+          },
+          async (span) => {
+            const { "sentry-trace": sentryTrace, baggage } = getTraceData({
+              span,
+            });
+            const tracedRequest: IpcRequestWithMetadata = sentryTrace
+              ? {
+                  ...request,
+                  metadata: {
+                    "sentry-trace": sentryTrace,
+                    baggage: baggage ?? "",
+                  },
+                }
+              : request;
+            // Record the metric while the span is active so it links to the
+            // trace. Duration is measured around the same round-trip the
+            // span brackets.
+            const start = performance.now();
+            try {
+              // Split the span duration into "sync send" (JSI hop + UDS write
+              // to Node) and "await" (entire round-trip incl. response delivery
+              // back to the JS thread). If the gap between this span and the
+              // Node-side rpc span is dominated by JS-thread contention on
+              // cold boot, `rn.send.syncMs` stays small while total stays high.
+              const sendStart = performance.now();
+              const responsePromise = next(tracedRequest);
+              const sendMs = performance.now() - sendStart;
+              span.setAttribute?.("rn.send.syncMs", sendMs);
+              await responsePromise;
+              span.setStatus?.({ code: 1, message: "ok" });
+              recordMetric(start, "ok");
+            } catch (error) {
+              // Mark the span errored for tracing, but do not capture an issue
+              // — see the metrics-only note on the non-debug path above.
+              span.setStatus?.({ code: 2, message: "internal_error" });
+              recordMetric(start, rpcStatusFor(error), error);
+            }
+          },
+        );
+      // Mint a fresh trace_id when there's no caller context worth
+      // inheriting. Without `startNewTrace`, every standalone RPC pulls
+      // the trace_id from the isolation-scope's propagation context,
+      // which is set once at SDK init and never rotates — so unrelated
+      // RPC calls (across reloads, even across days) end up sharing
+      // one trace. Skip `app.start.*` parents specifically: the
+      // `appStartIntegration` keeps its transaction open for ~10s
+      // post-launch, which would otherwise sweep any RPC fired during
+      // that window into the App Start trace and make the dashboard
+      // render them as nested under it.
+      if (hasInheritableActiveSpan()) {
+        runSpan();
+      } else {
+        startNewTrace(runSpan);
+      }
+    },
   },
-});
+);
 
 type StateEvents = {
   stateChange: (state: ComapeoState, error: ComapeoErrorInfo | null) => void;

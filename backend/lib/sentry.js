@@ -185,7 +185,13 @@ export function init({ Sentry: sdk, argv, envelopeToFrame: toFrame, storageDir }
     integrations: (defaults) =>
       config?.debug ? [...defaults, Sentry.consoleIntegration()] : defaults,
     initialScope: {
-      tags: { proc: "fgs", layer: "node" },
+      // `contexts.runtime` already carries the upstream Node version; the
+      // mobile revision of the embedded build only lives here.
+      tags: {
+        proc: "fgs",
+        layer: "node",
+        nodejs_mobile: process.versions.mobile ?? "unknown",
+      },
       // Native-derived user.id (monthly/permanent hash) — same value the
       // FGS and RN layers set, so one launch reports one user.
       ...(argv.sentryUserId ? { user: { id: argv.sentryUserId } } : {}),
@@ -398,6 +404,22 @@ export function captureFatal(phase, err, source) {
   if (!Sentry) return;
   try {
     Sentry.captureException(err, { tags: { phase, source } });
+  } catch (captureErr) {
+    console.error("Failed to capture Sentry event", captureErr);
+  }
+}
+
+/**
+ * Capture a non-fatal problem as a `warning`-level message, phase-tagged
+ * like `captureFatal`. Callers must keep secrets out of `message`.
+ *
+ * @param {string} phase
+ * @param {string} message
+ */
+export function captureWarning(phase, message) {
+  if (!Sentry) return;
+  try {
+    Sentry.captureMessage(message, { level: "warning", tags: { phase } });
   } catch (captureErr) {
     console.error("Failed to capture Sentry event", captureErr);
   }

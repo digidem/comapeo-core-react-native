@@ -6,5 +6,6 @@ export {
   comapeoServicesClient,
   getNotificationPermissionsAsync,
   requestNotificationPermissionsAsync,
-} from "./ComapeoCoreModule";
-export * from "./ComapeoCore.types";
+  setServiceNotification,
+} from "./ComapeoCoreModule.js";
+export * from "./ComapeoCore.types.js";

@@ -1182,11 +1182,42 @@ cross-referenceable post-mortem — `info` otherwise), the headline
 `oem.killer.suspected` — `signaled` + SIGKILL +
 foreground/foreground-service importance, the signature of OEM custom
 killers reaching past FGS protection — plus `description`, `pss_kb`,
-`rss_kb`, `exit_timestamp_ms`, and the coarse duration buckets
+`rss_kb`, `exit_timestamp_ms`, the shared `platform` / `device_class` /
+`os_major` attributes, and the coarse duration buckets
 `uptime_bucket` / `bg_duration_bucket` /
 `comapeo.fgs.killed_in_background`. The buckets sit at diagnostic
 (not usage) tier deliberately: they're aggregate, low-resolution
 cohort axes, not a per-user timeline.
+
+`platform` / `device_class` / `os_major` ride on **every** native metric,
+so a call site cannot forget them — without them a fleet statistic cannot
+be attributed to a class of hardware, which is the first thing anyone asks
+of one. On Android all metric emission (the FGS bridge's `countMetric` and
+the exit collector, in both processes) funnels through `SentryMetricEmit`,
+which injects them and runs the metric scrub; on iOS
+`SentryNativeBridge.countMetric` does the same, and the exit collector
+(`AppExitMetricsCollector`) emits through it. Call-site attributes win on
+a key collision. Note the parity with Node metrics is partial: the
+backend's metrics layer injects `platform` centrally but adds
+`device_class` / `os_major` only to the backend memory gauges — Node
+*count* metrics (`comapeo.boot.outcome`, `comapeo.ipc.errors`, …) carry
+neither, so a cross-layer Explore query grouped by `device_class` slices
+native metrics and the memory gauges only.
+
+One caveat on `os_major`: exit records are decoded on the launch after the
+death, so it reflects the OS at report time — an exit that straddles an OS
+update is tagged with the post-update version.
+
+Two companion **distributions** carry the process footprint at the moment
+of death, in bytes, with the same attributes: `comapeo.app.exit.rss_bytes`
+and `comapeo.app.exit.pss_bytes`. They exist because `rss_kb` / `pss_kb`
+are *numeric* attributes and Explore cannot group by those — the same
+reason the durations here are pre-bucketed strings — so as attributes
+alone the footprint was unreadable. A zero from `ApplicationExitInfo`
+(some reasons, some vendors) means "not measured" and is skipped rather
+than recorded as a real zero. These pair with
+`comapeo.backend.rss_peak_bytes` from the running process: one says what
+it grew to, the other what it died holding.
 
 App-usage-tier additions (only when `applicationUsageData` is on):
 the exact `alive_for_ms` / `backgrounded_for_ms` values — millisecond
@@ -1420,6 +1451,7 @@ The diagnostic tier carries aggregate, low-cardinality operational signal;
 | --- | --- | --- |
 | RPC latency, aggregate (`rpc.{client,server}.duration_ms` with `status` + device tags) | Diagnostics | Latency by status and device bucket is pure performance; no per-operation detail. |
 | RPC `method` attribute on the same metrics (+ `rpc.client.send_ms{method}`) | applicationUsageData | The set and frequency of `@comapeo/core` methods a user invokes reveals what they do (create vs view vs sync) — usage behaviour, not perf. |
+| RPC `method`, `backend_state` and `backend_state_changed` on a client call that timed out: on `rpc.client.duration_ms` with `status: timeout`, and as `comapeo.rpc.method` / `comapeo.rpc.backend_state` / `comapeo.rpc.backend_state_changed` tags on the `RPC_TIMEOUT` error if the host captures it | Diagnostics | A timeout is a failure report: which call got no answer, and whether the backend was running. It is rare. The method name is not otherwise in the error event (the stack holds only timer frames), so for someone who has not opted in to usage data this is the one place a method name is sent. |
 | Boot / shutdown phase timings + outcome | Diagnostics | Startup/teardown performance; no user-specific content. |
 | Backend health gauges (memory, heap, uptime, event-loop delay) | Diagnostics | Process resource health; independent of user activity. |
 | Backend `node_resources` event context (capture-time free memory / free disk) | applicationUsageData | Read-at-capture frequency reveals app activity. Attached by `backend/lib/node-resources.js`. |
