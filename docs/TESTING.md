@@ -340,9 +340,16 @@ complements — exactly one runs for any given PR:
   context (secrets available) but checks out the **base** workflow definitions,
   so a PR can't rewrite what runs. Two helper jobs keep the approval honest:
   `remove-label` strips `safe-to-test` after each run, and `reset-on-push` strips
-  it on every new commit (`synchronize`) — so an approval can never outlive the
-  exact diff it covered. Maintainers review the diff — including the Socket.dev
-  supply-chain report — before adding it.
+  it on every new commit (`synchronize`). Maintainers review the diff — including
+  the Socket.dev supply-chain report — before adding it.
+
+The label covers whatever commit is the PR's head **when it is added**. If the
+author pushes between your review and your click, the new commit is what runs, so
+check that the head commit is still the one you reviewed.
+
+**Adding a PR to the merge queue is a bigger step than adding `safe-to-test`.**
+The queue runs the PR's own workflow files with secrets available, so review any
+change under `.github/` before queueing an outside PR.
 
 The `if:` trust gate in `e2e-tests.yml` and the untrusted gate in
 `e2e-trusted.yml` must stay logical complements; keep them in sync or e2e runs

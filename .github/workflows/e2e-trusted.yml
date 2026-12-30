@@ -27,7 +27,9 @@ on:
 
 concurrency:
   group: e2e-trusted-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  # Every label starts this workflow, so only a new approval or new commits may
+  # cancel a run. Otherwise adding a changelog label would stop the e2e.
+  cancel-in-progress: ${{ github.event.action == 'synchronize' || github.event.label.name == 'safe-to-test' }}
 
 permissions: {}
 

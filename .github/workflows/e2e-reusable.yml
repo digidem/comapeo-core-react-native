@@ -377,7 +377,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-          sparse-checkout: maestro
+          # Cone mode would also check out every file in the PR's root.
+          sparse-checkout: /maestro/
+          sparse-checkout-cone-mode: false
           # This job holds secrets, so it must only ever package these files,
           # never run anything from the checkout.
           allow-unsafe-pr-checkout: true
