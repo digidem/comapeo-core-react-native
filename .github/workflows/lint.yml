@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+          # Restoring and saving the npm cache costs about what it saves.
+          package-manager-cache: false
 
       # strict-allow-scripts (skip dependency install scripts via the committed
       # allowlists) requires npm >= 11.16; the runner image ships an older 11.x.
