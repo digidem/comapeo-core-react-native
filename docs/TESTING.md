@@ -24,7 +24,7 @@ model, IPC, lifecycle) see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
   ([§2.1](#21-the-two-test-apps)).
 - Each layer maps to a job in one of the **test workflows** (`lint.yml`,
   `android-tests.yml`, `ios-tests.yml`, `e2e-*.yml`). The e2e jobs are factored
-  into a reusable workflow shared by two callers. ([§3](#3-the-workflows))
+  into a reusable workflow. ([§3](#3-the-workflows))
 - Merges go through a **required merge queue**. Required checks are evaluated on
   the `merge_group` commit, which is why every test workflow also triggers on
   `merge_group`. ([§4](#4-the-merge-queue-and-required-checks))
@@ -32,11 +32,11 @@ model, IPC, lifecycle) see [`ARCHITECTURE.md`](./ARCHITECTURE.md).
   required check and **runs in the merge queue, not on every PR** — a plain PR
   defers to the queue; a maintainer opts a PR in with the **`run-e2e`** label or
   a manual dispatch. ([§5](#5-when-the-expensive-e2e-runs))
-- Secrets are withheld from Dependabot/fork PRs. They build without secrets and
-  run the device suite only after a maintainer reviews the diff and adds
-  **`safe-to-test`**, which routes through an isolated `pull_request_target`
-  workflow. The reusable workflow keeps untrusted code execution and the secrets
-  in separate jobs. ([§6](#6-secrets-and-the-trust-boundary))
+- Dependabot PRs run the e2e only after a maintainer reviews the diff and adds
+  **`safe-to-test`**. Fork PRs never run it and can't be merged directly: a
+  maintainer moves the commits to a branch in this repo. The reusable workflow
+  keeps running the code under test and holding the secrets in separate jobs.
+  ([§6](#6-secrets-and-the-trust-boundary))
 
 ---
 
@@ -154,8 +154,7 @@ Test sources by layer:
 | [`ios-tests.yml`](../.github/workflows/ios-tests.yml) | `pull_request`, `merge_group`, `workflow_dispatch` | `Swift Package Tests (macOS)` (always), `Integration Tests (Example App)` + `iOS Device Build (…)` (gated) | Layers 2, 5–6 |
 | [`detect-heavy-ci.yml`](../.github/workflows/detect-heavy-ci.yml) | `workflow_call` | (classifier — no check) | Shared run/skip decision for the heavy native suites; called by the two above |
 | [`e2e-tests.yml`](../.github/workflows/e2e-tests.yml) | `merge_group`, `workflow_dispatch`, `pull_request` (internal) | one `e2e` job → calls `e2e-reusable.yml` | Layer 7, internal/trusted path |
-| [`e2e-trusted.yml`](../.github/workflows/e2e-trusted.yml) | `pull_request_target: [labeled, synchronize]` | `e2e` → `e2e-reusable.yml`, plus `remove-label` + `reset-on-push` (label hygiene) | Layer 7, Dependabot/fork path |
-| [`e2e-reusable.yml`](../.github/workflows/e2e-reusable.yml) | `workflow_call` | the e2e jobs ([§3.1](#31-the-e2e-jobs)) | Shared body for the two callers above |
+| [`e2e-reusable.yml`](../.github/workflows/e2e-reusable.yml) | `workflow_call` | the e2e jobs ([§3.1](#31-the-e2e-jobs)) | Body of the e2e, called by the row above |
 | [`pr-title.yml`](../.github/workflows/pr-title.yml) | `pull_request`, `merge_group` | `Lint conventional title`, `Apply changelog label` | Conventional-Commits title lint + changelog label |
 | [`release.yml`](../.github/workflows/release.yml) | `workflow_dispatch`, `pull_request: [closed]` | `release` | Two-phase npm release (see CONTRIBUTING.md) |
 | [`sentry-tripwire.yml`](../.github/workflows/sentry-tripwire.yml) | `workflow_dispatch` | `Poll Sentry for the boot trace` | Pre-release Sentry API check against a manually launched test build ([docs/sentry-release-smoke.md](./sentry-release-smoke.md)) |
@@ -167,12 +166,10 @@ Three things to notice:
 
 1. **Every test workflow also triggers on `merge_group`.** That's not redundant
    — it's required, see [§4](#4-the-merge-queue-and-required-checks).
-2. **The e2e jobs live in `e2e-reusable.yml`, called from two places.**
-   `e2e-tests.yml` handles internal-branch PRs and the merge queue (secrets
-   available); `e2e-trusted.yml` handles Dependabot/fork PRs behind the
-   `safe-to-test` label ([§6](#6-secrets-and-the-trust-boundary)). Factoring them
-   out means the path/label gating and the gate job are defined once and both
-   callers honour them.
+2. **The e2e jobs live in `e2e-reusable.yml`, called from `e2e-tests.yml`.** The
+   caller decides which PRs may run them at all, including Dependabot PRs behind
+   the `safe-to-test` label ([§6](#6-secrets-and-the-trust-boundary)). The reusable
+   workflow holds the path/label gating, the jobs and the gate.
 3. **The heavy jobs run conditionally; the fast ones always run.** `android-tests`
    and `ios-tests` call `detect-heavy-ci.yml` from a `changes` job and gate their
    slow suites (`Instrumented Tests (30)`, `Integration Tests (Example App)`,
@@ -183,7 +180,7 @@ Three things to notice:
 
 ### 3.1 The e2e jobs
 
-Both callers invoke `e2e-reusable.yml` from a job named `e2e`, so its jobs
+`e2e-tests.yml` calls `e2e-reusable.yml` from a job named `e2e`, so its jobs
 surface as nested check contexts `e2e / <job name>`. The jobs (in dependency
 order):
 
@@ -195,9 +192,9 @@ order):
 | `upload-android` (Upload Android app) | **yes** | no | Uploads the APK to BrowserStack |
 | `upload-ios` (Upload iOS app) | **yes** | no | Uploads the IPA to BrowserStack |
 | `upload-test-suite` (Upload test suite) | **yes** | no | Zips + uploads the `maestro/` CI flows (`e2e.yaml`, `fgs-restart.yaml`, `rootkey-persistence.yaml`) |
-| `test-android` (Run tests (Android)) | **yes** | no (action from base ref) | Triggers + polls the Android device run |
-| `test-ios` (Run tests (iOS)) | **yes** | no (action from base ref) | Triggers + polls the iOS device run |
-| `test-android-devicefarm` (Run tests (Android, Device Farm)) | **yes** (AWS role via OIDC) | no (script from base ref) | Runs `maestro/e2e.yaml` on low-end AWS Device Farm devices, including 32-bit ARM; skipped on plain PRs ([§7.3](#73-aws-device-farm-low-end-and-32-bit-devices)) |
+| `test-android` (Run tests (Android)) | **yes** | no (only this repo's action) | Triggers + polls the Android device run |
+| `test-ios` (Run tests (iOS)) | **yes** | no (only this repo's action) | Triggers + polls the iOS device run |
+| `test-android-devicefarm` (Run tests (Android, Device Farm)) | **yes** (AWS role via OIDC) | no (only this repo's script) | Runs `maestro/e2e.yaml` on low-end AWS Device Farm devices, including 32-bit ARM; skipped on plain PRs ([§7.3](#73-aws-device-farm-low-end-and-32-bit-devices)) |
 | `gate` (Gate) | no | no | The single required check — always reports ([§4.2](#42-skipping-a-required-check-without-leaving-it-pending)) |
 
 The "holds secrets / runs PR code" split is the trust boundary —
@@ -277,15 +274,15 @@ BrowserStack isn't billed per device-minute — the constraint is the account's
 for those slots. It's also slow in CI terms, but the *device* run is the cheap
 part (~2 min per platform): the app builds dominate (~8–9 min each for
 `build-android` / `build-ios`). The `changes` job in `e2e-reusable.yml` (an
-`actions/github-script` step — read-only file listing, no checkout, so it's safe
-even on the `pull_request_target` path) decides `run_e2e` per event:
+`actions/github-script` step — read-only file listing, no checkout) decides `run_e2e` per event:
 
 | Trigger | Runs the e2e device jobs? |
 |---|---|
 | `merge_group` | **Yes**, unless the merge group is docs/config-only |
 | `workflow_dispatch` | **Yes** — explicit manual request |
 | `pull_request` (internal) | **No** by default; **Yes** if the PR carries the **`run-e2e`** label |
-| `pull_request_target` (Dependabot/fork) | **Yes** once `safe-to-test` is added, unless docs/config-only |
+| `pull_request` (Dependabot) | **Yes** once `safe-to-test` is added, unless docs/config-only |
+| `pull_request` (fork) | **Never** ([§6.3](#63-pull-requests-from-forks)) |
 
 The design intent:
 
@@ -322,104 +319,68 @@ without a label.
 | Label | Meaning | Who/what consumes it |
 |---|---|---|
 | `run-e2e` | Run the heavy suites (e2e **and** the slow native suites) on a PR; otherwise they run only in the merge queue | `e2e-reusable.yml` + `detect-heavy-ci.yml` |
-| `safe-to-test` | Maintainer reviewed an untrusted (Dependabot/fork) diff — OK to build it with secrets | `e2e-trusted.yml` ([§6](#6-secrets-and-the-trust-boundary)) |
+| `safe-to-test` | Maintainer reviewed a Dependabot diff — OK to run the e2e on it, with secrets | `e2e-tests.yml` ([§6](#6-secrets-and-the-trust-boundary)) |
 
 ---
 
 ## 6. Secrets and the trust boundary
 
-The BrowserStack e2e needs credentials. GitHub withholds secrets from workflows
-triggered by Dependabot and fork PRs, so an untrusted dependency or contributor
-can't exfiltrate them. That splits the e2e into two paths that are logical
-complements — exactly one runs for any given PR:
+The BrowserStack e2e needs credentials, so `e2e-tests.yml` only runs it for code
+someone here has vouched for:
 
-- **Internal branches** (same-repo, non-draft, non-Dependabot) → `e2e-tests.yml`
-  on `pull_request`/`merge_group`. Secrets are available.
-- **Dependabot / forks** → `e2e-trusted.yml` on `pull_request_target`, gated on
-  the **`safe-to-test`** label. `pull_request_target` runs in the **base** repo's
-  context (secrets available) but checks out the **base** workflow definitions,
-  so a PR can't rewrite what runs. Two helper jobs keep the approval honest:
-  `remove-label` strips `safe-to-test` after each run, and `reset-on-push` strips
-  it on every new commit (`synchronize`) — so an approval can never outlive the
-  exact diff it covered. Maintainers review the diff — including the Socket.dev
-  supply-chain report — before adding it.
+- **Internal branches** (same-repo, non-draft, non-Dependabot): on `pull_request`
+  and `merge_group`.
+- **Dependabot**: on `pull_request`, when a maintainer adds **`safe-to-test`**.
+- **Forks**: never ([§6.3](#63-pull-requests-from-forks)).
 
-The `if:` trust gate in `e2e-tests.yml` and the untrusted gate in
-`e2e-trusted.yml` must stay logical complements; keep them in sync or e2e runs
-twice (or not at all) for some PR class.
+For Dependabot, who triggers the run matters. GitHub gives runs that Dependabot
+triggers itself no Actions secrets, but a run triggered by a maintainer adding a
+label gets them. Before adding the label, review the diff, including the
+Socket.dev supply-chain report, and any new action versions: on `pull_request` the
+workflow files come from the PR.
 
-### 6.1 Why an untrusted PR is *blocked*, not *passed*
+The label covers the PR's head commit **at the moment it's added**. `remove-label`
+strips it after the run and on every new commit, so each new diff needs a new
+review. If a label is left over from an earlier commit, remove it and add it again;
+only adding it starts a run.
 
-For an untrusted PR the trust `if:` gates out `e2e-tests.yml`'s `e2e` job, so the
-reusable workflow never runs and `e2e / Gate` is **absent** — not *skipped*.
-That's the crucial distinction: a skipped required check counts as *passing*
+### 6.1 Why an unapproved PR is *blocked*, not *passed*
+
+For a fork PR, or a Dependabot PR without the label, the `if:` on `e2e-tests.yml`'s
+`e2e` job skips it, so the reusable workflow never runs and `e2e / Gate` is
+**absent** — not *skipped*. That's the crucial distinction: a skipped required
+check counts as *passing*
 ([§4.2](#42-skipping-a-required-check-without-leaving-it-pending)) — which would
-let untrusted code merge unreviewed — whereas an *absent* one leaves the PR
-unmergeable until `safe-to-test` triggers `e2e-trusted.yml` and the gate reports.
+let unreviewed code merge — whereas an *absent* one leaves the PR unmergeable.
 
 ### 6.2 The reusable workflow keeps code and secrets apart
 
-Within `e2e-reusable.yml` the jobs ([§3.1](#31-the-e2e-jobs)) are split so
-untrusted code execution and the secrets never share a runner:
+Within `e2e-reusable.yml` the jobs ([§3.1](#31-the-e2e-jobs)) are split so the code
+under test and the secrets never share a runner. This is what stops a compromised
+dependency from reading the secrets:
 
-- **Build jobs** check out the PR head and execute untrusted code (npm install,
-  Gradle, `expo prebuild`, `xcodebuild`) but hold **no secrets**. They emit the
-  built `.apk`/`.ipa` as an artifact.
-- **Upload jobs** hold the BrowserStack secrets but only download the artifact
-  blob and `curl` it up — they never check out or run PR code.
-- **Test jobs** check out the `run-browserstack-maestro` composite action from
-  the **base** ref (no PR ref), so the action that receives the secrets is never
-  the PR's version.
+- **Build jobs** execute the code (npm install, Gradle, `expo prebuild`,
+  `xcodebuild`) but hold **no secrets**. They emit the built `.apk`/`.ipa` as an
+  artifact.
+- **Upload jobs** hold the BrowserStack secrets but only upload the artifact, or
+  zip and upload the `maestro/` flows.
+- **Test jobs** hold secrets and run only this repo's own
+  `run-browserstack-maestro` action and `scripts/devicefarm`.
 
-A labelled PR can't poison the shared cache: GitHub gives `pull_request_target`
-runs a read-only cache token, and the build job pins `setup-gradle` to
-`cache-read-only: true` as well. The `changes` path-detection job only lists
-filenames via the API (no checkout), so it's safe on the trusted path too.
+The split doesn't protect against a PR that changes the workflows, that action or
+that script, which is why those need a careful review. The build job also pins
+`setup-gradle` to `cache-read-only: true`, so unmerged code can't write its cache.
 
-### 6.3 The Actions policy `e2e-trusted.yml` depends on
+### 6.3 Pull requests from forks
 
-Since 2 December 2026 GitHub
-[blocks `pull_request_target` by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
-in public repos. A blocked run ends as `startup_failure` with no jobs, so
-`safe-to-test` does nothing, and isn't removed on new commits either.
+Fork PRs run only the fast suites, without secrets. They can't pass the required
+`e2e / Gate`, so they can't be merged directly. A maintainer reviews the code and
+moves the commits to a branch here: see
+[CONTRIBUTING.md](../CONTRIBUTING.md#pull-requests-from-forks).
 
-A repo admin allows the event under **Settings → Actions → Policies**, in an
-active policy that targets only `.github/workflows/e2e-trusted.yml` and allows
-only `pull_request_target`. Don't widen it to other workflows: the
-`safe-to-test` gate and the job split above are what make the event acceptable
-here. The equivalent API call:
-
-```bash
-gh api -X POST repos/digidem/comapeo-core-react-native/actions/policies --input - <<'JSON'
-{
-  "name": "Allow pull_request_target for e2e-trusted",
-  "enforcement": "active",
-  "conditions": {
-    "workflow_path": {
-      "include": [".github/workflows/e2e-trusted.yml"],
-      "exclude": []
-    }
-  },
-  "rules": [
-    {
-      "type": "restrict_action_events",
-      "parameters": { "allowed_events": ["pull_request_target"] }
-    }
-  ]
-}
-JSON
-```
-
-If a run is blocked, **Policy insights** on the same settings page says why.
-
-Two limits to know about:
-
-- **Labels added while the event was blocked do nothing.** The workflow only
-  starts when the label is added, and a stale label may predate the current
-  diff. Remove `safe-to-test`, review the PR again, then add it back.
-- **The policy only restores Dependabot PRs.** On fork PRs the run starts but
-  fails, because `actions/checkout` refuses fork code on `pull_request_target`
-  unless a step sets `allow-unsafe-pr-checkout: true`. No step does so today.
+We chose this over running the e2e on fork PRs with `pull_request_target`. GitHub
+blocks that event by default in public repos, and it means running outside code in
+a context that has secrets.
 
 ---
 
@@ -535,8 +496,7 @@ the merge queue until Device Farm is funded.
 AWS access uses GitHub OIDC; there are no long-lived keys. The IAM role trusts
 only the `devicefarm` environment of this repo, and that environment only
 deploys from `main` and `gh-readonly-queue/main/*`, so plain PRs can't assume
-it. Fork and Dependabot PRs reach it only through `pull_request_target` after
-`safe-to-test`, like BrowserStack.
+it. Every PR, Dependabot's included, first reaches Device Farm in the merge queue.
 
 Run it locally with your own AWS credentials:
 
@@ -578,7 +538,6 @@ platform-specific code.
   [`ios-tests.yml`](../.github/workflows/ios-tests.yml),
   [`detect-heavy-ci.yml`](../.github/workflows/detect-heavy-ci.yml),
   [`e2e-tests.yml`](../.github/workflows/e2e-tests.yml),
-  [`e2e-trusted.yml`](../.github/workflows/e2e-trusted.yml),
   [`e2e-reusable.yml`](../.github/workflows/e2e-reusable.yml),
   [`pr-title.yml`](../.github/workflows/pr-title.yml),
   [`release.yml`](../.github/workflows/release.yml).

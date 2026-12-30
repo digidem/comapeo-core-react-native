@@ -50,8 +50,8 @@ jobs:
     # PR-only: there's no PR to label in the merge queue. Explicit success()
     # check keeps the optic-bot skip (lint skipped → label skipped) intact.
     # Fork PRs always get a read-only token on `pull_request`, so they can't be
-    # labeled here; a maintainer adds their changelog label. (Dependabot's token
-    # is raised by the `permissions` block below.)
+    # labeled here. (Dependabot's token is raised by the `permissions` block
+    # below.)
     if: >-
       needs.lint.result == 'success' &&
       github.event_name != 'merge_group' &&
