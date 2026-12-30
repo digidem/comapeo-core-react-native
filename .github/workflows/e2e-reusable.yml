@@ -1,36 +1,21 @@
 name: E2E (reusable)
 
-# Build + BrowserStack e2e jobs, factored out so both the normal trigger
-# (e2e-tests.yml, on internal-branch PRs and in the merge queue) and the
-# label-gated trusted trigger (e2e-trusted.yml, on Dependabot / fork PRs)
-# share one definition.
+# Build + BrowserStack e2e jobs, called from e2e-tests.yml for internal PRs, the
+# merge queue, manual dispatch, and Dependabot PRs approved with `safe-to-test`.
 #
-# Trust boundary (matters for the e2e-trusted.yml / pull_request_target path):
-#   * The build jobs check out `inputs.ref` (PR head) and EXECUTE untrusted code
-#     (npm install, gradle, expo prebuild, xcodebuild) but hold NO secrets. They
-#     hand off the built .apk/.ipa as an artifact.
-#   * The upload jobs hold the BrowserStack secrets but never check out or run PR
-#     code — they only download the artifact blob and curl it up.
-#   * The test jobs check out the `run-browserstack-maestro` composite action
-#     WITHOUT `inputs.ref` (from the base ref), so the action that receives the
-#     secrets is never the PR's version.
-# So untrusted code execution and the secrets never share a job. When called from
-# pull_request_target this file's body is also read from the base branch, so a PR
-# cannot alter the job steps. Cache writes: GitHub gives pull_request_target
-# runs a read-only cache token, and setup-gradle below is pinned read-only too,
-# so a labeled PR can't poison the shared (base-scope) cache.
-#
-# The `changes` path-detection job only lists the PR's filenames via the API
-# (no checkout, no PR code execution) and holds no secrets, so it's safe on the
-# pull_request_target path.
+# Jobs that run the code under test and jobs that hold secrets are kept apart, so
+# a compromised dependency can't read the secrets:
+#   * The build jobs EXECUTE that code (npm install, gradle, expo prebuild,
+#     xcodebuild) but hold NO secrets. They hand off the .apk/.ipa as an artifact.
+#   * The upload jobs hold the BrowserStack secrets but run none of it — they only
+#     upload the artifact, or zip up the `maestro/` flows.
+#   * The test jobs hold secrets and run only this repo's own
+#     `run-browserstack-maestro` action and `scripts/devicefarm`.
+# The workflow files themselves come from the PR, so a change under `.github/` or
+# `scripts/devicefarm` can reach the secrets. Review those before approving.
 
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: Git ref/SHA to build. Empty = the ref that triggered the caller.
-        type: string
-        default: ""
     secrets:
       BROWSERSTACK_USERNAME_TESTS:
         required: true
@@ -107,13 +92,15 @@ jobs:
             const codeChanged =
               names.length === 0 || names.some((f) => isMachinery(f) || !isSafe(f));
 
-            // merge_group (the pre-merge gate) and pull_request_target (reached
-            // only after a maintainer added `safe-to-test`) run whenever code
-            // changed. A plain PR defers to the queue unless it carries `run-e2e`.
+            // merge_group (the pre-merge gate) runs whenever code changed, and
+            // so does a Dependabot PR, which e2e-tests.yml only lets through once
+            // a maintainer adds `safe-to-test`. Any other PR defers to the queue
+            // unless it carries `run-e2e`.
             let runE2e = codeChanged;
             if (ev === 'pull_request') {
               const labels = (context.payload.pull_request.labels ?? []).map((l) => l.name);
-              runE2e = codeChanged && labels.includes('run-e2e');
+              const isDependabot = context.payload.pull_request.user.login === 'dependabot[bot]';
+              runE2e = codeChanged && (isDependabot || labels.includes('run-e2e'));
             }
             core.info(`event=${ev} codeChanged=${codeChanged} run_e2e=${runE2e}`);
             core.setOutput('run_e2e', String(runE2e));
@@ -129,7 +116,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - uses: actions/setup-node@v7
@@ -150,9 +136,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # On the pull_request_target path this job runs PR code on the base
-          # ref, where setup-gradle would otherwise default to writing the
-          # shared cache. Never let it.
+          # This job runs unmerged code, so never let it write the cache.
           cache-read-only: true
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -211,7 +195,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Select Xcode
@@ -364,7 +347,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.ref }}
           persist-credentials: false
           sparse-checkout: maestro
 
@@ -406,8 +388,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # No `ref`: the composite action receives the BrowserStack secrets, so it
-      # must always come from the base ref, never the PR head.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -434,9 +414,8 @@ jobs:
   # Real low-end devices on AWS Device Farm, including 32-bit ARM, which
   # BrowserStack doesn't offer. A failure only warns in `gate` for now: AWS no
   # longer offers the configured devices (#354). The `devicefarm` environment's
-  # branch allowlist (main and the merge queue; pull_request_target's ref is
-  # main) is what keeps the AWS role away from PR code; plain PR events are
-  # skipped rather than left to fail there.
+  # branch allowlist (main and the merge queue) keeps PR runs away from the AWS
+  # role; plain PR events are skipped rather than left to fail there.
   test-android-devicefarm:
     name: Run tests (Android, Device Farm)
     needs: [build-android]
@@ -448,8 +427,6 @@ jobs:
       contents: read
       id-token: write
     steps:
-      # No `ref`, for the same reason as the BrowserStack job: the script that
-      # holds the AWS credentials must come from the base ref, never a PR head.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -503,8 +480,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      # No `ref`: the composite action receives the BrowserStack secrets, so it
-      # must always come from the base ref, never the PR head.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

@@ -197,13 +197,35 @@ it (e.g. you touched device-facing code), add the **`run-e2e`** label or trigger
 the workflow manually. See [docs/TESTING.md §5](./docs/TESTING.md) for the full
 decision table.
 
-The BrowserStack e2e needs secrets, which GitHub withholds from Dependabot and
-fork PRs (so an untrusted dependency can't read them). Those PRs build but skip
-the device run until a maintainer reviews the diff — including the Socket.dev
-supply-chain report — and adds the **`safe-to-test`** label, which triggers the
-isolated [.github/workflows/e2e-trusted.yml](.github/workflows/e2e-trusted.yml).
-The label is removed after the run and on every new commit, so a Dependabot bump
-can never re-run secret-bearing CI without a fresh review.
+The BrowserStack e2e needs secrets, so on Dependabot PRs it runs only after a
+maintainer reviews the diff — including the Socket.dev supply-chain report — and
+adds the **`safe-to-test`** label. The label is removed after the run and on every
+new commit, so each new diff needs a fresh review. See
+[docs/TESTING.md §6](./docs/TESTING.md#6-secrets-and-the-trust-boundary).
+
+### Pull requests from forks
+
+Outside contributions are welcome, but a PR from a fork can't be merged directly,
+because it can't run the e2e. Once the review on the original PR is finished, a
+maintainer moves its commits to a branch in this repo:
+
+```bash
+git fetch origin pull/<number>/head
+git log -p origin/main..FETCH_HEAD   # confirm this is what you reviewed
+git push origin FETCH_HEAD:refs/heads/external/<number>
+```
+
+Then open a PR from `external/<number>` that links to the original.
+
+- **Review before you push.** A PR from a branch here runs with this repo's
+  secrets, using the workflow files on that branch. Look closely at `.github/`,
+  `scripts/`, `package.json` scripts and dependency changes.
+- **Never queue the original PR**, even if its checks are green. The merge queue
+  runs a PR's own workflow files with secrets.
+- **Don't squash or rebase the commits.** The contributor keeps the credit, and
+  GitHub marks the original PR as merged once its commits reach `main`.
+- **Keep the discussion on the original PR.** If the contributor pushes again,
+  review the new commits and repeat the steps above.
 
 ## Pull requests and commit conventions
 
@@ -234,9 +256,8 @@ The workflow reads the type/scope and applies one changelog label, which
 | `feat!: …` or a `BREAKING CHANGE:` footer in the body | Breaking Changes  |
 
 The label is derived from the title automatically — don't set the changelog
-labels by hand; editing the title updates them. The exception is a PR from a
-fork: the workflow can't label it, so a maintainer adds the label before merging.
-Add the `skip-changelog` label to leave a PR out of the release notes entirely.
+labels by hand; editing the title updates them. Add the `skip-changelog` label
+to leave a PR out of the release notes entirely.
 
 Dependency updates are opened by Dependabot ([.github/dependabot.yml](.github/dependabot.yml))
 with a 3-day cooldown, so nothing newer than 72 hours since publish is pulled in.

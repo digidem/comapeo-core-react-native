@@ -4,9 +4,12 @@ name: E2E Tests
 # (merge_group) as the gate before a PR lands, plus on manual dispatch or on a PR
 # carrying the `run-e2e` label. A plain PR defers the run to the queue — the
 # `e2e / Gate` check still passes cheaply, so the PR stays mergeable without
-# burning paid device time on every push. Dependabot and fork PRs get no secrets
-# here — they run through e2e-trusted.yml once a maintainer reviews the diff and
-# adds `safe-to-test`.
+# burning paid device time on every push.
+#
+# Dependabot PRs run only when a maintainer has reviewed the diff and adds
+# `safe-to-test`. Runs Dependabot triggers itself get no Actions secrets, but a
+# run triggered by a maintainer's label does. Fork PRs never run here: see
+# "Pull requests from forks" in CONTRIBUTING.md.
 on:
   merge_group:
   workflow_dispatch:
@@ -22,17 +25,18 @@ permissions: {}
 
 jobs:
   e2e:
-    # merge_group / manual dispatch always run. On a PR, only internal,
-    # non-draft branches run here (secrets available); Dependabot and forks are
-    # routed to e2e-trusted.yml. This PR-trust check must stay the logical
-    # complement of e2e-trusted.yml's untrusted gate — keep the two in sync, or
-    # e2e runs twice (or not at all) for some PR class. `||` short-circuits, so
-    # the PR-payload lookups are skipped on merge_group/dispatch (pull_request null).
+    # merge_group / manual dispatch always run. On a PR, the branch must be in this
+    # repo, and either a non-draft internal PR or a Dependabot PR that has just
+    # been given `safe-to-test`. When this skips, `e2e / Gate` is absent rather
+    # than skipped, so an unapproved Dependabot PR or a fork PR can't merge.
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.draft == false &&
-      github.event.pull_request.user.login != 'dependabot[bot]' &&
-      github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.draft == false) ||
+      (github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.action == 'labeled' &&
+      github.event.label.name == 'safe-to-test')))
     permissions:
       contents: read
       # Lets the reusable workflow's path-detection job list the PR's files.
@@ -43,3 +47,27 @@ jobs:
     secrets:
       BROWSERSTACK_USERNAME_TESTS: ${{ secrets.BROWSERSTACK_USERNAME_TESTS }}
       BROWSERSTACK_ACCESS_KEY_TESTS: ${{ secrets.BROWSERSTACK_ACCESS_KEY_TESTS }}
+
+  # An approval covers one diff: drop the label after the run it triggered, and
+  # when new commits arrive, so the next run needs a fresh review.
+  remove-label:
+    name: Remove safe-to-test label
+    needs: [e2e]
+    if: >-
+      always() && github.event_name == 'pull_request' &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      ((github.event.action == 'labeled' &&
+      github.event.label.name == 'safe-to-test') ||
+      (github.event.action == 'synchronize' &&
+      contains(github.event.pull_request.labels.*.name, 'safe-to-test')))
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Remove safe-to-test label
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr edit "${{ github.event.pull_request.number }}" \
+            --repo "${{ github.repository }}" \
+            --remove-label safe-to-test || true
