@@ -365,8 +365,10 @@ untrusted code execution and the secrets never share a runner:
 - **Build jobs** check out the PR head and execute untrusted code (npm install,
   Gradle, `expo prebuild`, `xcodebuild`) but hold **no secrets**. They emit the
   built `.apk`/`.ipa` as an artifact.
-- **Upload jobs** hold the BrowserStack secrets but only download the artifact
-  blob and `curl` it up — they never check out or run PR code.
+- **Upload jobs** hold the BrowserStack secrets but never run PR code. The app
+  uploads only download the artifact blob and `curl` it up. The test-suite upload
+  checks out the PR's `maestro/` files, but only zips and uploads them, and
+  refuses symlinks so a PR can't package files from the runner.
 - **Test jobs** check out the `run-browserstack-maestro` composite action from
   the **base** ref (no PR ref), so the action that receives the secrets is never
   the PR's version.
@@ -412,14 +414,16 @@ JSON
 
 If a run is blocked, **Policy insights** on the same settings page says why.
 
-Two limits to know about:
+Labels added while the event was blocked do nothing: the workflow only starts
+when the label is added, and a stale label may predate the current diff. Remove
+`safe-to-test`, review the PR again, then add it back.
 
-- **Labels added while the event was blocked do nothing.** The workflow only
-  starts when the label is added, and a stale label may predate the current
-  diff. Remove `safe-to-test`, review the PR again, then add it back.
-- **The policy only restores Dependabot PRs.** On fork PRs the run starts but
-  fails, because `actions/checkout` refuses fork code on `pull_request_target`
-  unless a step sets `allow-unsafe-pr-checkout: true`. No step does so today.
+Fork PRs also need `allow-unsafe-pr-checkout: true` on every step that checks out
+the PR head, because `actions/checkout` otherwise refuses fork code on
+`pull_request_target`. Three steps in `e2e-reusable.yml` set it, in the two build
+jobs and the test-suite upload. The job split in
+[§6.2](#62-the-reusable-workflow-keeps-code-and-secrets-apart) is what makes that
+acceptable, so don't give those jobs more access or set it anywhere else.
 
 ---
 

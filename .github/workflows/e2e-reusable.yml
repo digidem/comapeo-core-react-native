@@ -9,8 +9,9 @@ name: E2E (reusable)
 #   * The build jobs check out `inputs.ref` (PR head) and EXECUTE untrusted code
 #     (npm install, gradle, expo prebuild, xcodebuild) but hold NO secrets. They
 #     hand off the built .apk/.ipa as an artifact.
-#   * The upload jobs hold the BrowserStack secrets but never check out or run PR
-#     code — they only download the artifact blob and curl it up.
+#   * The upload jobs hold the BrowserStack secrets but never run PR code. The
+#     app uploads only download the artifact blob and curl it up. The test-suite
+#     upload checks out the PR's `maestro/` files, but only zips and uploads them.
 #   * The test jobs check out the `run-browserstack-maestro` composite action
 #     WITHOUT `inputs.ref` (from the base ref), so the action that receives the
 #     secrets is never the PR's version.
@@ -19,6 +20,10 @@ name: E2E (reusable)
 # cannot alter the job steps. Cache writes: GitHub gives pull_request_target
 # runs a read-only cache token, and setup-gradle below is pinned read-only too,
 # so a labeled PR can't poison the shared (base-scope) cache.
+#
+# That separation is why the three checkouts of `inputs.ref` may set
+# `allow-unsafe-pr-checkout`, which actions/checkout requires for fork PRs. Don't
+# give the build jobs secrets or write permissions, or run PR code in the upload job.
 #
 # The `changes` path-detection job only lists the PR's filenames via the API
 # (no checkout, no PR code execution) and holds no secrets, so it's safe on the
@@ -131,6 +136,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # Fork PRs reach this only after `safe-to-test`. This job runs their
+          # code, so it must never hold secrets or a write token.
+          allow-unsafe-pr-checkout: true
 
       - uses: actions/setup-node@v7
         with:
@@ -213,6 +221,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+          # Fork PRs reach this only after `safe-to-test`. This job runs their
+          # code, so it must never hold secrets or a write token.
+          allow-unsafe-pr-checkout: true
 
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.4.1.app/Contents/Developer
@@ -367,6 +378,9 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
           sparse-checkout: maestro
+          # This job holds secrets, so it must only ever package these files,
+          # never run anything from the checkout.
+          allow-unsafe-pr-checkout: true
 
       - name: Upload test suite to Browserstack
         id: upload
@@ -374,6 +388,13 @@ jobs:
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY_TESTS }}
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME_TESTS }}
         run: | #shell
+          # zip follows symlinks, so a PR could use one to package a file from
+          # the runner, such as this process's environment and its secrets.
+          if [ -n "$(find maestro -type l)" ]; then
+            echo "maestro/ contains a symlink. Refusing to package it." >&2
+            exit 1
+          fi
+
           ZIP_NAME="flows.zip"
 
           zip -r "$ZIP_NAME" maestro/e2e.yaml maestro/fgs-restart.yaml maestro/rootkey-persistence.yaml

@@ -19,8 +19,7 @@ name: E2E Tests (trusted)
 # GitHub blocks `pull_request_target` by default in public repos. This workflow
 # only starts while an Actions policy (Settings → Actions → Policies) allows the
 # event for this file; without it every run is a `startup_failure` with no jobs,
-# including the label resets below. Fork PRs need more than the policy. See
-# docs/TESTING.md §6.3.
+# including the label resets below. See docs/TESTING.md §6.3.
 
 on:
   pull_request_target:
