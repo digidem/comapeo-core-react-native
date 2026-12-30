@@ -234,8 +234,9 @@ The workflow reads the type/scope and applies one changelog label, which
 | `feat!: …` or a `BREAKING CHANGE:` footer in the body | Breaking Changes  |
 
 The label is derived from the title automatically — don't set the changelog
-labels by hand; editing the title updates them. Add the `skip-changelog` label
-to leave a PR out of the release notes entirely.
+labels by hand; editing the title updates them. The exception is a PR from a
+fork: the workflow can't label it, so a maintainer adds the label before merging.
+Add the `skip-changelog` label to leave a PR out of the release notes entirely.
 
 Dependency updates are opened by Dependabot ([.github/dependabot.yml](.github/dependabot.yml))
 with a 3-day cooldown, so nothing newer than 72 hours since publish is pulled in.
