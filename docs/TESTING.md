@@ -411,6 +411,15 @@ JSON
 
 If a run is blocked, **Policy insights** on the same settings page says why.
 
+Two limits to know about:
+
+- **Labels added while the event was blocked do nothing.** The workflow only
+  starts when the label is added, and a stale label may predate the current
+  diff. Remove `safe-to-test`, review the PR again, then add it back.
+- **The policy only restores Dependabot PRs.** On fork PRs the run starts but
+  fails, because `actions/checkout` refuses fork code on `pull_request_target`
+  unless a step sets `allow-unsafe-pr-checkout: true`. No step does so today.
+
 ---
 
 ## 7. The BrowserStack e2e, end to end

@@ -8,10 +8,9 @@ name: PR Title
       - edited
       - reopened
       - synchronize
-  # Also run in the merge queue so the required `Lint conventional title` check
-  # reports there (as a no-op — the title was already validated on the PR, and
-  # the queue can't change it). Without this the check never runs on merge_group
-  # and, being required, would block the queue.
+  # Also report in the merge queue, as a no-op: there's no PR title to lint
+  # there. `Lint conventional title` isn't a required check today, so a bad title
+  # doesn't block a merge; if it's ever made required, the queue needs this.
   merge_group:
 jobs:
   lint:
