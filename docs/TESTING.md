@@ -371,8 +371,9 @@ untrusted code execution and the secrets never share a runner:
   the **base** ref (no PR ref), so the action that receives the secrets is never
   the PR's version.
 
-`cache_key_prefix` namespaces the build cache for untrusted PRs so a labelled PR
-can't poison the shared cache. The `changes` path-detection job only lists
+A labelled PR can't poison the shared cache: GitHub gives `pull_request_target`
+runs a read-only cache token, and the build job pins `setup-gradle` to
+`cache-read-only: true` as well. The `changes` path-detection job only lists
 filenames via the API (no checkout), so it's safe on the trusted path too.
 
 ### 6.3 The Actions policy `e2e-trusted.yml` depends on
@@ -511,9 +512,15 @@ Farm devices listed in the `DEVICEFARM_DEVICE_IDS` variable, through
 [`scripts/devicefarm/run.sh`](../scripts/devicefarm/run.sh). That script uploads
 the APK and flow, runs them in a custom test environment
 ([`testspec-android.yml`](../scripts/devicefarm/testspec-android.yml)), stops
-the run if it overruns, and exits non-zero unless every device passes. `gate`
-requires it everywhere except plain `pull_request` runs, where it skips because
-that event can't use the `devicefarm` environment.
+the run if it overruns, and exits non-zero unless every device passes. It skips
+on plain `pull_request` runs, because that event can't use the `devicefarm`
+environment.
+
+**A failure currently only warns.** In December 2026 AWS stopped offering the
+configured devices, so `gate` passes with a warning when this job fails
+([#354](https://github.com/digidem/comapeo-core-react-native/issues/354)). Until
+that is resolved nothing in CI covers 32-bit ARM: test each release on a real
+32-bit phone before publishing.
 
 Spend is capped two ways while Device Farm runs on the free trial minutes only.
 With `DEVICEFARM_TRIAL_ONLY=true` (an environment variable on `devicefarm`), the
@@ -522,8 +529,8 @@ running to its 15-minute timeout. An AWS Budget ("Device Farm CI (trial only)",
 $1/month, credits excluded) emails at 50% and 100%, and at 100% attaches a deny
 policy (`comapeo-devicefarm-ci-deny`) to the CI role. Billing data lags by hours,
 so the script's check is the one that stops spend promptly. Either cap fails the
-job and so the gate: once the trial minutes run out, the merge queue blocks
-until Device Farm is funded or the job is taken out of `gate`.
+job. Once the job blocks the gate again, running out of trial minutes will block
+the merge queue until Device Farm is funded.
 
 AWS access uses GitHub OIDC; there are no long-lived keys. The IAM role trusts
 only the `devicefarm` environment of this repo, and that environment only
