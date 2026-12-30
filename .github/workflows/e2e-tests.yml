@@ -19,7 +19,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Every label starts this workflow. Only the two that request an e2e run may
+  # cancel one, or adding a changelog label would stop it.
+  cancel-in-progress: ${{ github.event.action != 'labeled' || github.event.label.name == 'safe-to-test' || github.event.label.name == 'run-e2e' }}
 
 permissions: {}
 
