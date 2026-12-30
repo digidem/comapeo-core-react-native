@@ -459,10 +459,11 @@ jobs:
             ]
 
   # Real low-end devices on AWS Device Farm, including 32-bit ARM, which
-  # BrowserStack doesn't offer. Not part of `gate` until its flake rate is
-  # known. The `devicefarm` environment's branch allowlist (main and the merge
-  # queue; pull_request_target's ref is main) is what keeps the AWS role away
-  # from PR code; plain PR events are skipped rather than left to fail there.
+  # BrowserStack doesn't offer. A failure only warns in `gate` for now: AWS no
+  # longer offers the configured devices (#354). The `devicefarm` environment's
+  # branch allowlist (main and the merge queue; pull_request_target's ref is
+  # main) is what keeps the AWS role away from PR code; plain PR events are
+  # skipped rather than left to fail there.
   test-android-devicefarm:
     name: Run tests (Android, Device Farm)
     needs: [build-android]
@@ -555,7 +556,8 @@ jobs:
   # config-/docs-only PR (heavy jobs skipped) still satisfies the requirement
   # instead of leaving five nested checks stuck pending. Passes when e2e was
   # legitimately skipped or every e2e job succeeded; fails if any job failed or
-  # was cancelled, or if path detection itself failed (fail closed).
+  # was cancelled, or if path detection itself failed (fail closed). Device Farm
+  # is the exception: it only warns until #354 is resolved.
   gate:
     name: Gate
     needs:
@@ -613,8 +615,10 @@ jobs:
           # Plain PRs can't use the devicefarm environment, so the job skips there.
           if [ "$TEST_DEVICEFARM" != "success" ] &&
              ! { [ "$EVENT" = "pull_request" ] && [ "$TEST_DEVICEFARM" = "skipped" ]; }; then
-            echo "Device Farm did not succeed (result: $TEST_DEVICEFARM). Gate fails." >&2
-            exit 1
+            # TODO(#354): fail here again once Device Farm has usable devices.
+            msg="Device Farm did not succeed (result: $TEST_DEVICEFARM), so this change is untested on 32-bit ARM. Not blocking, see #354."
+            echo "::warning title=No 32-bit ARM coverage::$msg"
+            echo "⚠️ $msg" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          echo "All e2e jobs succeeded. Gate passes."
+          echo "All blocking e2e jobs succeeded. Gate passes."
