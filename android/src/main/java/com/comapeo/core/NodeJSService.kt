@@ -741,9 +741,9 @@ class NodeJSService(
         if (rootkeyLoadSpan != null) {
             bootSpans["rootkey-load"] = rootkeyLoadSpan
         }
-        val store = RootKeyStore(applicationContext, File(dataDir))
+        val store = RootKeyStore(applicationContext)
         val rootKeyBytes: ByteArray = try {
-            val result = store.loadOrInitialize()
+            val result = store.loadOrInitialize(File(dataDir))
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.setSpanData(sp, "generated", result.generated)
                 SentryFgsBridge.finishSpan(sp, "ok")
@@ -840,7 +840,7 @@ class NodeJSService(
         serviceScope.launch {
             withContext(Dispatchers.IO) {
                 try {
-                    RootKeyStore(applicationContext, File(dataDir)).storeMasterKey(masterKeyBytes, fingerprint)
+                    RootKeyStore(applicationContext).storeMasterKey(masterKeyBytes, fingerprint)
                 } finally {
                     masterKeyBytes.fill(0)
                 }

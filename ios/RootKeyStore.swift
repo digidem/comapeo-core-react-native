@@ -26,6 +26,8 @@ final class RootKeyStore {
         case randomGenerationFailed(Int32)
         /// No rootkey in the Keychain, but the backend's databases exist.
         case missingWithBackendData
+        /// No rootkey in the Keychain, and the databases could not be checked.
+        case dataDirectoryUnreadable(String)
 
         var phase: String {
             switch self {
@@ -46,6 +48,8 @@ final class RootKeyStore {
                 return "SecRandomCopyBytes failed: \(status)"
             case .missingWithBackendData:
                 return "Root key is missing but backend data exists; refusing to generate a new identity"
+            case .dataDirectoryUnreadable(let reason):
+                return "Could not read the data directory to check for backend data: \(reason)"
             }
         }
     }
@@ -71,10 +75,8 @@ final class RootKeyStore {
     private static let metricMasterKeyStore = "masterkey.store"
 
     private let service: String
-    private let dataDirectory: String
 
-    init(service: String? = nil, dataDirectory: String) {
-        self.dataDirectory = dataDirectory
+    init(service: String? = nil) {
         // Fallback covers ad-hoc tooling without a bundle id (e.g. macOS
         // unit-test process). Production always has one.
         self.service = service
@@ -84,13 +86,13 @@ final class RootKeyStore {
 
     /// Generates and persists on first launch; subsequent calls return
     /// the stored bytes. Throws on keychain unavailable (device locked
-    /// since reboot), wrong length, or a missing key when the backend's
-    /// databases exist — never silently regenerates.
-    func loadOrInitialize() throws -> RootKeyResult {
+    /// since reboot), wrong length, or a missing key when the backend has
+    /// data under `dataDirectory` — never silently regenerates.
+    func loadOrInitialize(dataDirectory: String) throws -> RootKeyResult {
         if let existing = try load() {
             return RootKeyResult(key: existing, generated: false)
         }
-        if hasBackendData() {
+        if try hasBackendData(in: dataDirectory) {
             throw RootKeyError.missingWithBackendData
         }
         let fresh = try generate()
@@ -100,10 +102,16 @@ final class RootKeyStore {
 
     // The backend creates its databases only after it receives the rootkey, so
     // any entry here means a rootkey was stored on an earlier boot.
-    private func hasBackendData() -> Bool {
+    private func hasBackendData(in dataDirectory: String) throws -> Bool {
         let dbDir = (dataDirectory as NSString).appendingPathComponent(RootKeyStore.dbDirName)
-        let entries = try? FileManager.default.contentsOfDirectory(atPath: dbDir)
-        return entries?.isEmpty == false
+        do {
+            return try !FileManager.default.contentsOfDirectory(atPath: dbDir).isEmpty
+        } catch CocoaError.fileReadNoSuchFile {
+            return false
+        } catch {
+            // Fail closed: a generated key cannot be undone, a failed boot retries.
+            throw RootKeyError.dataDirectoryUnreadable(error.localizedDescription)
+        }
     }
 
     private func load() throws -> Data? {

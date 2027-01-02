@@ -40,7 +40,7 @@ data class RootKeyResult(val key: ByteArray, val generated: Boolean)
  * Logging is restricted to state strings; rootkey, master key, ciphertext, and
  * wrapper key are never logged.
  */
-class RootKeyStore(private val context: Context, private val dataDir: File) {
+class RootKeyStore(private val context: Context) {
 
     companion object {
         const val ROOTKEY_BYTE_LENGTH = 16
@@ -97,10 +97,11 @@ class RootKeyStore(private val context: Context, private val dataDir: File) {
      * Returns the 16-byte rootkey + whether this call generated it. Generates and
      * persists on first launch. Synchronous; safe to call from the FGS startup path.
      * Throws on any failure that would risk silently fabricating a new identity,
-     * including [RootKeyMissingException] when no key exists but backend data does.
+     * including [RootKeyMissingException] when no key exists but the backend has
+     * data under [dataDir].
      */
     @Throws(RootKeyException::class)
-    fun loadOrInitialize(): RootKeyResult = synchronized(lock) {
+    fun loadOrInitialize(dataDir: File): RootKeyResult = synchronized(lock) {
         nativeHitOrRecover()?.let {
             return RootKeyResult(it, generated = false)
         }
@@ -111,7 +112,7 @@ class RootKeyStore(private val context: Context, private val dataDir: File) {
             return RootKeyResult(it, generated = false)
         }
 
-        if (hasBackendData()) {
+        if (hasBackendData(dataDir)) {
             metricCount(METRIC_LOAD, mapOf("outcome" to "missing"))
             throw RootKeyMissingException()
         }
@@ -205,8 +206,14 @@ class RootKeyStore(private val context: Context, private val dataDir: File) {
 
     // The backend creates its databases only after it receives the rootkey, so
     // any entry here means a rootkey was stored on an earlier boot.
-    private fun hasBackendData(): Boolean =
-        File(dataDir, DB_DIR_NAME).list()?.isNotEmpty() == true
+    private fun hasBackendData(dataDir: File): Boolean {
+        val dbDir = File(dataDir, DB_DIR_NAME)
+        if (!dbDir.exists()) return false
+        // Fail closed: a generated key cannot be undone, a failed boot retries.
+        val entries = dbDir.list()
+            ?: throw RootKeyException("Could not read the data directory to check for backend data")
+        return entries.isNotEmpty()
+    }
 
     private fun decodeMasterKey(raw: String, rootKeyFingerprint: ByteArray): ByteArray {
         val envelope = parseEnvelope(raw, LABEL_MASTERKEY)
@@ -260,7 +267,7 @@ class RootKeyStore(private val context: Context, private val dataDir: File) {
                     e,
                     message = "RootKeyStore: native read failed, recovered rootkey via legacy fallback",
                     tags = mapOf(
-                        SentryTags.PHASE to "rootkey",
+                        SentryTags.PHASE to PHASE_ROOTKEY,
                         SentryTags.STATE to "RECOVERED",
                         SentryTags.SOURCE to "rootkey-store",
                     ),
@@ -542,8 +549,8 @@ open class RootKeyException(message: String, cause: Throwable? = null) :
     open val phase: String get() = RootKeyStore.PHASE_ROOTKEY
 }
 
-/** No rootkey in either store, but the backend's databases exist: the key that
- *  encrypted them is gone, and generating one would be a new identity. */
+/** No rootkey in either store, but the backend's databases exist: the key was
+ *  lost, and generating one would be a new identity. */
 class RootKeyMissingException :
     RootKeyException("Root key is missing but backend data exists; refusing to generate a new identity") {
     override val phase: String get() = RootKeyStore.PHASE_ROOTKEY_MISSING
