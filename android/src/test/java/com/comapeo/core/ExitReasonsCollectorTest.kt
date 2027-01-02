@@ -121,7 +121,7 @@ class ExitReasonsCollectorTest {
         assertEquals(now - 100_000 + 15_000, result.newLastSeenMs)
     }
 
-    // ── Toggle-cycle anchor reset (§9b.9) ──────────────────────────
+    // ── Toggle-cycle anchor reset ──────────────────────────────────
     //
     // A diagnostics / usage-data off → on flip resets the anchors to the
     // flip time, so exits recorded while the user had opted out are never
@@ -431,6 +431,31 @@ class ExitReasonsCollectorTest {
         for ((ms, bucket) in cases) {
             assertEquals("uptime($ms)", bucket, ExitReasonsCollector.uptimeBucket(ms))
         }
+    }
+
+    // ── Footprint at death ─────────────────────────────────────────
+    // (Device attribution is injected at emission time; see
+    // SentryMetricEmitTest.)
+
+    @Test
+    fun footprintAtDeathIsReportedInBytes() {
+        seedLastSeen(MAIN)
+        val metric = collectMetrics(
+            records = listOf(record(rssKb = 150_000, pssKb = 120_000)),
+        ).single()
+        assertEquals(150_000L * 1024, metric.rssBytes)
+        assertEquals(120_000L * 1024, metric.pssBytes)
+    }
+
+    @Test
+    fun zeroFootprintIsTreatedAsNotMeasured() {
+        // ApplicationExitInfo reports 0 for both on some reasons and some
+        // vendors; emitting that as a real measurement would drag every
+        // percentile towards zero.
+        seedLastSeen(MAIN)
+        val metric = collectMetrics(records = listOf(record(rssKb = 0, pssKb = 0))).single()
+        assertNull(metric.rssBytes)
+        assertNull(metric.pssBytes)
     }
 
     private companion object {
