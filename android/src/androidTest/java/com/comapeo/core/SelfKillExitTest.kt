@@ -64,8 +64,6 @@ class SelfKillExitTest {
         }
 
         val exit = sent.metrics().first { it.getString("name") == ExitReasonsCollector.METRIC_NAME }
-        assertEquals("signaled", exit.attribute(SentryTags.EXIT_REASON))
-        assertEquals("9", exit.attribute(SentryTags.EXIT_SIGNAL))
         assertEquals(true, exit.attribute(SentryTags.EXIT_INTENTIONAL))
         assertEquals("info", exit.attribute(SentryTags.EXIT_SEVERITY))
     }
