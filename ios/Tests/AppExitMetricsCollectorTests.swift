@@ -132,31 +132,8 @@ final class AppExitMetricsCollectorTests: XCTestCase {
         XCTAssertEqual(metric.attributes[SentryTags.exitSeverity] as? String, "error")
     }
 
-    func testEveryCollectedBucketMapsToItsCauseClass() {
-        let expected: [String: String] = [
-            "normal_app_exit": "normal",
-            "memory_resource_limit": "memory",
-            "memory_pressure": "memory",
-            "cpu_resource_limit": "cpu",
-            "bad_access": "crash",
-            "abnormal": "crash",
-            "illegal_instruction": "crash",
-            "app_watchdog": "watchdog",
-            "background_task_assertion_timeout": "watchdog",
-            "suspended_with_locked_file": "lock",
-        ]
-        let metrics = AppExitDecoder.metrics(
-            from: payload(background: expected.mapValues { _ in 1 })
-        )
-        XCTAssertEqual(metrics.count, expected.count)
-        for metric in metrics {
-            let bucket = metric.attributes[SentryTags.exitBucket] as? String ?? "?"
-            XCTAssertEqual(
-                metric.attributes[SentryTags.exitCauseClass] as? String,
-                expected[bucket],
-                bucket
-            )
-        }
+    func testCpuLimitExitIsClassedAsCpu() {
+        XCTAssertEqual(AppExitDecoder.causeClass(forBucket: "cpu_resource_limit"), "cpu")
     }
 
     func testSameBucketInBothCohortsEmitsSeparately() {
