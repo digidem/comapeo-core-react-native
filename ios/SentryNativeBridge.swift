@@ -53,7 +53,11 @@ enum SentryNativeBridge {
         opts.beforeSendMetric = { metric in
             var metric = metric
             metric.attributes = SentryMetricScrub.removingForbiddenAttributes(metric.attributes)
-            return metric
+            let strings = metric.attributes.compactMapValues { content -> String? in
+                if case .string(let value) = content { return value }
+                return nil
+            }
+            return SentryMetricScrub.isForbiddenMetric(name: metric.name, attributes: strings) ? nil : metric
         }
         // initialScope runs once on init; same shape Android achieves
         // via `options.setTag(...)` in its `SentryAndroid.init` block.
@@ -89,7 +93,7 @@ enum SentryNativeBridge {
     static func captureException(_ error: Error, tags: [String: String] = [:]) {
         // `Event(error:)` never serialises the error; only `capture(error:)` builds the exception.
         SentrySDK.capture(error: error) { scope in
-            for (key, value) in mergedTags(tags) {
+            for (key, value) in tags {
                 scope.setTag(value: value, key: key)
             }
         }

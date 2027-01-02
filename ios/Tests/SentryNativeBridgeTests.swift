@@ -105,6 +105,18 @@ final class SentryNativeBridgeTests: XCTestCase {
         XCTAssertEqual(values[SentryTags.exitCauseClass] as? String, "memory")
     }
 
+    func testDirectMetricWithACoordinateValueIsDropped() throws {
+        SentrySDK.metrics.count(key: "comapeo.test.dropped", value: 1, attributes: ["note": "lat=-12.345"])
+        SentrySDK.metrics.count(key: "comapeo.test.kept", value: 1, attributes: ["note": "fine"])
+
+        let names = waitForItems(ofType: "trace_metric")
+            .flatMap { $0.payload["items"] as? [[String: Any]] ?? [] }
+            .compactMap { $0["name"] as? String }
+        XCTAssertEqual(names, ["comapeo.test.kept"])
+    }
+
+    // Cannot fail against the pinned sentry-cocoa 9.18, which drops the log itself;
+    // the bridge's own guard is what holds from 9.27, where the SDK stops gating logs.
     func testLogSendsNothingWhenEnableLogsIsUnset() throws {
         SentryNativeBridge.log(level: .info, message: "socket path /private/var/x")
         SentryNativeBridge.captureMessage("after log")
