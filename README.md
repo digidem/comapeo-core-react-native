@@ -477,9 +477,9 @@ You cannot override the DSN, release, environment, sample rates,
 rejects them in the options. It does nothing if the user has turned
 diagnostics off or no DSN was configured.
 
-Nothing detects a separate `Sentry.init` call. If your app makes one, whichever
-runs last replaces the other's client, and you lose either your options or the
-module's scrubbing and fixed settings.
+`initSentry()` throws if your app has already called `Sentry.init`. A
+`Sentry.init` call made afterwards is not detected: it replaces the module's
+client, and you lose its scrubbing and fixed settings.
 
 ### The `/sentry` entry point
 

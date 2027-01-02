@@ -65,7 +65,8 @@ Consequences of the split:
   and swallow their own exceptions. The bridge is never initialised in the
   Android app process, so the Kotlin `log()` helpers there write to logcat
   only. The one native emitter in that process is the exit-reason collector,
-  which calls the SDK directly.
+  which calls the SDK directly, after adding the module's metric scrub to it
+  (see "Scrubbers").
 - The backend sets `proc: fgs` in its initial scope on both platforms
   (`backend/lib/sentry.js`), so on iOS its events say `fgs` although Node runs
   in the app process.
@@ -170,7 +171,7 @@ how much they hold. `debug` is for a bounded investigation.
 | Exact `alive_for_ms` / `backgrounded_for_ms` on Android exit metrics | usage |
 | `node_resources` context (free memory and disk at capture time) on backend events | usage |
 | App background/foreground breadcrumbs from the RN layer | usage |
-| Fuller native contexts (screen, timezone, locale, kernel, OS build, app name), `boot.kind`, boot span data | usage |
+| Fuller native contexts (screen, timezone, locale, kernel, OS build, app name) on native warnings, messages and transactions; `boot.kind`; boot span data | usage |
 | Permanent `user.id` | usage |
 | Per-RPC traces, other RN transactions at full rate, backend `consoleIntegration` | debug |
 | `rpc.args` on server spans, cut to the plugin's `rpcArgsBytes` | debug, with `rpcArgsBytes > 0` |
@@ -179,28 +180,56 @@ No toggle unlocks anything in "What is never captured".
 
 ### Context trimming on native events
 
-`SentryScopeTier.kt` and `SentryScopeTier.swift` rebuild the device, OS and
-app contexts from an allowlist, so a field added by a future SDK is dropped
-rather than shipped. At the diagnostic tier they keep coarse hardware
-identity, OS name and version, and app id, version and build; they drop
-`culture` (locale and timezone); and at both tiers they round storage size up
-to a marketed size (8, 16, 32 … 1024 GB). Error and fatal events keep their
-full contexts apart from `culture`, because device detail matters most after a
-crash. On `comapeo.boot` the diagnostic tier also removes `boot.kind` and all
-span data.
+`SentryScopeTier.kt` and `SentryScopeTier.swift` trim the device, OS and app
+contexts the native SDKs attach. What is kept depends on the kind of event.
 
-Where the trimming runs differs by platform:
+**Warnings, messages and transactions** are rebuilt from an allowlist, so a
+field added by a future SDK is dropped rather than shipped:
 
-- **iOS** runs it in `beforeSend` and `beforeSendSpan`, so it covers what
+| Context | Diagnostic tier | Usage tier adds |
+|---|---|---|
+| Device | manufacturer, brand, model, model ID, family, CPU architecture, simulator flag, processor count, memory size, storage size rounded up to a marketed size (8, 16, 32 … 1024 GB) | screen size and density, timezone, and on iOS locale |
+| OS | name, version | kernel version, build |
+| App | ID, version, build | name |
+| `culture` (locale, timezone, calendar) | removed | kept |
+
+On `comapeo.boot` the diagnostic tier also removes `boot.kind` and all span
+data.
+
+**Error and fatal events are not trimmed.** They keep everything the SDK put in
+the three contexts, because device detail matters most after a crash. At the
+diagnostic tier only `culture` is removed; at the usage tier nothing is. So an
+error or fatal event carries, at both tiers:
+
+- **Android**: `device.id`, a random ID sentry-android stores per install and
+  sends unchanged until the app is uninstalled or its data cleared; also
+  `device.timezone`, `device.locale`, the device's boot time, screen size,
+  battery, free-memory and free-storage figures, exact storage size, kernel
+  version, OS build, app name and the app's permission list.
+- **iOS**: `app.device_app_hash`, a hash sentry-cocoa makes from the device's
+  vendor ID, its model and the app ID, which stays the same until every app
+  from the same vendor is uninstalled; also `device.locale`, screen size,
+  free memory, the app's start time, kernel version, OS build and app name.
+
+`device.id` and `app.device_app_hash` link all of one install's error and
+fatal events to each other, at either tier, whatever `user.id` is.
+
+Where the trimming runs:
+
+- **iOS**: in `beforeSend` and `beforeSendSpan`, so it covers what
   sentry-cocoa captures itself. Envelopes from JS and the backend bypass those
   hooks.
-- **Android** runs it in `beforeSend` and `beforeSendTransaction`, together
-  with a step that sets `device.family` to `Android`. Those hooks run after
-  sentry-android's own processors have filled the device, OS and app
-  contexts; an event processor added at init would run before them and remove
-  nothing.
+- **Android**: in the foreground-service process, in `beforeSend` and
+  `beforeSendTransaction`, together with a step that sets `device.family` to
+  `Android`. Those hooks run after sentry-android's own processors have filled
+  the device, OS and app contexts; an event processor added at init would run
+  before them and remove nothing. The app-process SDK, which
+  `@sentry/react-native` starts, is not trimmed.
 - **The backend** deletes `os`, `device` and `culture` from its events so the
-  native SDK fills them when it captures a forwarded error event.
+  native SDK fills them when it captures a forwarded error event. That event
+  then goes through the native trimming above.
+- **The RN layer** is not trimmed: `@sentry/react-native` copies the native
+  SDK's device, OS and app contexts onto each JS event.
 
 ### `user.id`
 
@@ -210,8 +239,11 @@ generated on first read and stored in `ComapeoPrefs`, so an uninstall resets
 it. The root ID is never sent. Every layer's `user.id` is derived from it
 natively (`SentryUserId.{kt,swift}`, with shared test vectors) as the first 16
 hex characters of `sha256("<root>|<salt>")`. With usage data off the salt is
-the current UTC `YYYY-MM`, so events from different months cannot be linked to
-one install. With usage data on it is `permanent`, so cohort analysis works.
+the current UTC `YYYY-MM`, so `user.id` does not link one month's events to
+the next. With usage data on it is `permanent`, so cohort analysis works.
+Error and fatal events also carry an ID that never rotates (see "Context
+trimming on native events"), so the monthly rotation only unlinks metrics,
+traces, warnings and messages.
 
 Native derives the value at launch and hands it to each SDK: the native scope,
 `--sentryUserId` for the backend, and `sentryConfig.userId`, which
@@ -257,16 +289,19 @@ runs one case table against both. It walks the message, exception values,
 It filters on key names, not the shape of the value. The root key exists as a
 string only inside the init frame, always next to its field name; everywhere
 else it is a `Buffer`, which a base64-shape rule would not match, and the
-encoding is not guaranteed to stay base64. A `Buffer` printed by `util.inspect` or
-`JSON.stringify` next to a key name is redacted whole. IPC code still never
-logs payloads.
+encoding is not guaranteed to stay base64. A `Buffer` or typed array printed
+next to a key name by `util.inspect` or `JSON.stringify` is redacted whole, and
+to the end of the string if the text was cut before its closing character.
+Other binary shapes (`ArrayBuffer`, `DataView`, a `Map` entry) are redacted
+only up to the first space. IPC code still never logs payloads.
 
 Where it is wired:
 
 - **RN**: `beforeSend`, `beforeBreadcrumb` and `beforeSendLog` in
-  `initSentry()`, ahead of any host hook. The SDK calls `beforeSend` for error
-  events only, so the scrubber is also an event processor on the global
-  scope, which covers transactions.
+  `initSentry()`, ahead of any host hook, and `beforeSendTransaction`, which
+  runs after every event processor. The other event types (feedback, replay,
+  profiles) have no such hook, so the scrubber is also an event processor on
+  the global scope; a processor the host adds later runs after it.
 - **Backend**: an event processor, which runs for every event type, plus
   `beforeSendLog`.
 - **Native**: neither copy runs on what the native SDKs capture themselves.
@@ -274,8 +309,9 @@ Where it is wired:
   breadcrumbs (path kept, query removed) ride natively captured events, and
   failed HTTP requests can be captured as events.
 
-The release tripwire (`scripts/lib/sentry-tripwire-core.mjs`) holds a third
-copy of the patterns as an independent check.
+The release tripwire (`scripts/lib/sentry-tripwire-core.mjs`) has its own
+patterns as an independent check. They only need to find a key or coordinate
+marker, so they are simpler than the scrubbers'.
 
 Metrics go through `isForbiddenMetric`, which drops a metric whose name or
 attribute name is on a forbidden list (device model and ID, OS version,
@@ -283,9 +319,15 @@ screen, locale, timezone, project and peer IDs, keys) or whose attribute value
 looks like a coordinate. The list is copied in `src/sentry-scrub.ts`,
 `backend/before-send.js`, `SentryMetricScrub.kt` and `SentryMetricScrub.swift`.
 The native SDKs add `device.model` and `os.version` to every metric after our
-code has passed its attributes, so on Android and iOS the check runs in the
-SDK's metric `beforeSend` hook, after they are added. `user.id` is still sent
-with every metric.
+code has passed its attributes, so native metrics are checked again in the
+SDK's metric `beforeSend` hook, which removes forbidden attributes and drops a
+metric with a forbidden name or value. The hook is set at init on iOS and in
+the Android foreground service. In the Android app process
+`@sentry/react-native` starts the SDK, so the module adds the hook, after any
+already set, once that SDK is up and before it emits the exit metrics; from
+then on it also applies to native metrics the host emits in that process,
+until a JS reload restarts the SDK. `user.id` is still sent with every
+metric.
 
 ## How backend telemetry reaches the native SDKs
 
@@ -617,8 +659,8 @@ The plugin's `enableLogs` option is the only switch. It reaches the RN SDK
 through `sentryConfig`, the Android foreground service through
 `SentryFgsBridge.init`, and the backend as `--sentryEnableLogs`. On iOS,
 `SentryNativeBridge.initFromConfig` sets the native SDK's `enableLogs` from it
-and `SentryNativeBridge.log` sends nothing while it is off. The RN layer also writes each state change and
-`messageerror` as a structured log.
+and `SentryNativeBridge.log` sends nothing while it is off. The RN layer also
+writes each state change and `messageerror` as a structured log.
 
 ## Host configuration
 
@@ -634,7 +676,8 @@ command. What a host should know beyond that:
 - A second call in the same JS context (a Fast Refresh that re-runs the entry
   file, for example) returns without re-initialising.
 - `initSentry()` throws if the host has already called `Sentry.init`. Pass
-  integrations and hooks to `initSentry()` instead.
+  integrations and hooks to `initSentry()` instead. A `Sentry.init` call made
+  afterwards is not detected.
 - Set `environment` per build profile, for example from EAS build-profile
   environment variables read in `app.config.js`. The module never derives it.
 - The DSN ends up in the APK and IPA. That is accepted: a DSN identifies a
@@ -705,11 +748,10 @@ SENTRY_AUTH_TOKEN=... node scripts/sentry-tripwire.mjs \
 (`.github/workflows/sentry-tripwire.yml`) runs it on manual dispatch; it does
 not build or launch an app.
 
-Two of its checks do not match what the native SDKs send today: it expects the
-boot transaction's `op` to be `comapeo.boot` (native sends `boot`), and on
-Android it expects `contexts.device.family` to be `Android` (see "Context
-trimming on native events"). Read the rest of its output. Breadcrumbs,
-duplicate init and the event JSON stay manual checks.
+One of its checks does not match what the native SDKs send today: it expects
+the boot transaction's `op` to be `comapeo.boot` (native sends `boot`). Read
+the rest of its output. Breadcrumbs, duplicate init and the event JSON stay
+manual checks.
 
 ## Decisions
 
