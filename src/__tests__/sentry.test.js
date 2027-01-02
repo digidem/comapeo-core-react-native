@@ -298,7 +298,7 @@ describe("initSentry", () => {
     const { initSentry } = require("../sentry");
     initSentry({ beforeSend: hostBeforeSend });
     const chain = initSpy.mock.calls[0][0].beforeSend;
-    const result = chain({ original: true }, undefined);
+    const result = chain({ original: true }, {});
     expect(hostBeforeSend).toHaveBeenCalledTimes(1);
     expect(result).toEqual({ original: true, hostMarker: true });
   });
@@ -320,7 +320,7 @@ describe("initSentry", () => {
         },
         extra: { token: "bm90LWEtcmVhbC1rZXktMQ" },
       },
-      undefined,
+      {},
     );
     const payload = seen[0];
     expect(payload).toContain("[redacted]");
@@ -374,7 +374,7 @@ describe("initSentry", () => {
     const { initSentry } = require("../sentry");
     initSentry({ beforeSend: hostBeforeSend });
     const chain = initSpy.mock.calls[0][0].beforeSend;
-    expect(chain({ original: true }, undefined)).toBeNull();
+    expect(chain({ original: true }, {})).toBeNull();
   });
 
   test("scope-default tags are written after init", () => {
