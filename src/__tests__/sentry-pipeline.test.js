@@ -83,9 +83,13 @@ describe("initSentry with the real @sentry/core pipeline", () => {
       .map(([, payload]) => JSON.stringify(payload));
   }
 
-  test("transactions are scrubbed before they are sent", async () => {
+  test("transactions are scrubbed after every event processor, a host's included", async () => {
     const { initSentry } = require("../sentry");
     initSentry();
+    core.addEventProcessor((event) => {
+      event.extra = { note: "masterKey=LATESECRET" };
+      return event;
+    });
 
     core.startSpan(
       {
@@ -111,23 +115,18 @@ describe("initSentry with the real @sentry/core pipeline", () => {
     expect(transaction).not.toContain("ROOTKEYSECRET");
     expect(transaction).not.toContain("CHILDSECRET");
     expect(transaction).not.toContain("12.3456");
+    expect(transaction).not.toContain("LATESECRET");
   });
 
-  test("the host beforeSend sees an error event only after scrubbing", async () => {
-    const seen = [];
+  test("user feedback is scrubbed before it is sent", async () => {
     const { initSentry } = require("../sentry");
-    initSentry({
-      beforeSend: (event) => {
-        seen.push(JSON.stringify(event));
-        return event;
-      },
-    });
+    initSentry();
 
-    core.captureException(new Error("rootKey=ERRORSECRET"));
+    core.captureFeedback({ message: "crashed at lat=12.3456" });
     await core.flush();
 
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).not.toContain("ERRORSECRET");
-    expect(sentItems("event")[0]).not.toContain("ERRORSECRET");
+    const [feedback] = sentItems("feedback");
+    expect(feedback).toContain("[redacted]");
+    expect(feedback).not.toContain("12.3456");
   });
 });

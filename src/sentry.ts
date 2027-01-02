@@ -389,6 +389,8 @@ export function initSentry(options: InitSentryOptions = {}): void {
     integrations: (defaults) =>
       options.integrations ? options.integrations(defaults) : defaults,
     beforeSend: chainedBeforeSend,
+    // Runs after every event processor, so it also covers what a host's processor adds.
+    beforeSendTransaction: (event) => scrubEvent(event),
     beforeBreadcrumb: chainedBeforeBreadcrumb,
     // Structured logs (`Sentry.logger.*`) bypass beforeSend/beforeBreadcrumb,
     // so scrub them on their own hook — our state/message-error logs and any
@@ -417,8 +419,7 @@ export function initSentry(options: InitSentryOptions = {}): void {
     globalScope.setTag("comapeo.rn.sha", COMAPEO_MODULE_GIT_SHA);
   }
   globalScope.setContext("comapeoBackend", BACKEND_MODULES);
-  // The SDK calls beforeSend for error events only; a scope processor also
-  // reaches transactions and every other event type.
+  // For the event types with no beforeSend hook of their own (feedback, replay, profile).
   globalScope.addEventProcessor((event) => {
     scrubEvent(event);
     return event;
