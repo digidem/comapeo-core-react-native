@@ -37,7 +37,7 @@ final class RootKeyStoreTests: XCTestCase {
     }
 
     func testFirstCallGeneratesAndSecondCallReturnsSameBytes() throws {
-        let store = RootKeyStore(service: service)
+        let store = RootKeyStore(service: service, dataDirectory: NSTemporaryDirectory())
         let first = try store.loadOrInitialize()
         XCTAssertEqual(
             first.key.count,
@@ -48,7 +48,7 @@ final class RootKeyStoreTests: XCTestCase {
 
         // Fresh instance proves persistence — anything that returns
         // different bytes here is identity loss.
-        let second = try RootKeyStore(service: service).loadOrInitialize()
+        let second = try RootKeyStore(service: service, dataDirectory: NSTemporaryDirectory()).loadOrInitialize()
         XCTAssertEqual(
             first.key,
             second.key,
@@ -74,7 +74,7 @@ final class RootKeyStoreTests: XCTestCase {
         XCTAssertEqual(status, errSecSuccess, "precondition: planted item must save")
 
         do {
-            _ = try RootKeyStore(service: service).loadOrInitialize()
+            _ = try RootKeyStore(service: service, dataDirectory: NSTemporaryDirectory()).loadOrInitialize()
             XCTFail("loadOrInitialize must throw on wrong-length stored value")
         } catch let error as RootKeyStore.RootKeyError {
             switch error {

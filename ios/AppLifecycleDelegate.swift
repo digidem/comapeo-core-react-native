@@ -16,7 +16,7 @@ public class AppLifecycleDelegate: ExpoAppDelegateSubscriber {
     /// Lazy because static-init order doesn't guarantee
     /// `Bundle.main.bundleIdentifier` is available before first
     /// reference; defer the read to handshake time.
-    private static let rootKeyStore = RootKeyStore()
+    private static let rootKeyStore = RootKeyStore(dataDirectory: resolvePrivateStorageDir())
 
     /// Sentry config for this launch, gated on `diagnosticsEnabled`.
     /// When nil: NodeJSService skips `--sentry*` argv (loader

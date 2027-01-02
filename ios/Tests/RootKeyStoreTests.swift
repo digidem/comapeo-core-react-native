@@ -13,14 +13,18 @@ import XCTest
 /// fails mid-way.
 final class RootKeyStoreMasterKeyTests: XCTestCase {
     private var service: String = ""
+    private var dataDirectory: String = ""
     private let masterKey = Data((0..<32).map { UInt8($0) })
 
     override func setUp() {
         super.setUp()
         service = "comapeo.tests.masterkey.\(UUID().uuidString)"
+        dataDirectory = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("comapeo-rootkey-\(UUID().uuidString)")
     }
 
     override func tearDown() {
+        try? FileManager.default.removeItem(atPath: dataDirectory)
         for account in [RootKeyStore.account, RootKeyStore.masterKeyAccount] {
             SecItemDelete([
                 kSecClass as String: kSecClassGenericPassword,
@@ -71,68 +75,121 @@ final class RootKeyStoreMasterKeyTests: XCTestCase {
     }
 
     func testMasterKeyRoundTripsThroughTheCache() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
-        RootKeyStore(service: service).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
+        RootKeyStore(service: service, dataDirectory: dataDirectory).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
 
         // Fresh instance proves the entry survives in the keychain.
-        let loaded = RootKeyStore(service: service).loadMasterKey(rootKey: rootKey)
+        let loaded = RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: rootKey)
         XCTAssertEqual(loaded, masterKey, "cache must return the stored bytes verbatim")
     }
 
     func testMissReturnsNil() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
-        XCTAssertNil(RootKeyStore(service: service).loadMasterKey(rootKey: rootKey))
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
+        XCTAssertNil(RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: rootKey))
     }
 
     func testWrongLengthEntryReturnsNilAndIsDeleted() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
         plantMasterKeyEntry(Data(repeating: 0xAB, count: 39))
 
-        XCTAssertNil(RootKeyStore(service: service).loadMasterKey(rootKey: rootKey))
+        XCTAssertNil(RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: rootKey))
         XCTAssertNil(rawMasterKeyEntry(), "a wrong-length entry must be deleted, not left to fail again")
     }
 
     func testFingerprintMismatchReturnsNilAndIsDeleted() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
-        RootKeyStore(service: service).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
+        RootKeyStore(service: service, dataDirectory: dataDirectory).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
 
         // Same service, different rootkey — the packed fingerprint is the only
         // thing that can catch a rootkey change the cache never saw.
         let otherRootKey = Data(repeating: 0x5A, count: RootKeyStore.rootKeyByteLength)
-        XCTAssertNil(RootKeyStore(service: service).loadMasterKey(rootKey: otherRootKey))
+        XCTAssertNil(RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: otherRootKey))
         XCTAssertNil(rawMasterKeyEntry(), "stale entry must be deleted")
+    }
+
+    private func seedBackendData() throws {
+        let dbDir = (dataDirectory as NSString).appendingPathComponent(RootKeyStore.dbDirName)
+        try FileManager.default.createDirectory(atPath: dbDir, withIntermediateDirectories: true)
+        let dbFile = (dbDir as NSString).appendingPathComponent("client.db")
+        XCTAssertTrue(FileManager.default.createFile(atPath: dbFile, contents: Data([1])))
+    }
+
+    private func rootKeyExists() -> Bool {
+        SecItemCopyMatching(
+            [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecAttrAccount as String: RootKeyStore.account,
+            ] as CFDictionary,
+            nil
+        ) == errSecSuccess
+    }
+
+    func testBackendDataWithoutRootKeyThrowsAndStoresNothing() throws {
+        try seedBackendData()
+
+        for _ in 0..<2 {
+            XCTAssertThrowsError(
+                try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize()
+            ) { error in
+                guard case RootKeyStore.RootKeyError.missingWithBackendData = error else {
+                    return XCTFail("unexpected error: \(error)")
+                }
+                XCTAssertEqual((error as? RootKeyStore.RootKeyError)?.phase, "rootkey-missing")
+            }
+            XCTAssertFalse(rootKeyExists(), "no rootkey may be written when backend data exists without one")
+        }
+    }
+
+    func testEmptyDatabaseDirectoryStillGenerates() throws {
+        let dbDir = (dataDirectory as NSString).appendingPathComponent(RootKeyStore.dbDirName)
+        try FileManager.default.createDirectory(atPath: dbDir, withIntermediateDirectories: true)
+
+        XCTAssertTrue(
+            try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().generated
+        )
+    }
+
+    func testStoredRootKeyLoadsWhenBackendDataExists() throws {
+        let first = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize()
+        XCTAssertTrue(first.generated)
+        try seedBackendData()
+
+        let second = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize()
+        XCTAssertFalse(second.generated)
+        XCTAssertEqual(second.key, first.key)
     }
 
     func testRootKeyGenerationClearsTheMasterKeyCache() throws {
         // Seed an entry that predates the rootkey write.
         plantMasterKeyEntry(Data(repeating: 0x01, count: 40))
 
-        _ = try RootKeyStore(service: service).loadOrInitialize()
+        _ = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize()
 
         XCTAssertNil(rawMasterKeyEntry(), "first-install rootkey write must clear the cache")
     }
 
     func testWrongLengthMasterKeyIsNotPersisted() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
 
-        RootKeyStore(service: service).storeMasterKey(Data(repeating: 0x7, count: 31), rootKeyFingerprint: fingerprint(rootKey))
+        RootKeyStore(service: service, dataDirectory: dataDirectory).storeMasterKey(Data(repeating: 0x7, count: 31), rootKeyFingerprint: fingerprint(rootKey))
 
         XCTAssertNil(rawMasterKeyEntry(), "a short master key must never be persisted")
-        XCTAssertNil(RootKeyStore(service: service).loadMasterKey(rootKey: rootKey))
+        XCTAssertNil(RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: rootKey))
     }
 
     func testWrongLengthFingerprintIsNotPersisted() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
 
-        RootKeyStore(service: service).storeMasterKey(masterKey, rootKeyFingerprint: Data(count: 4))
+        RootKeyStore(service: service, dataDirectory: dataDirectory).storeMasterKey(masterKey, rootKeyFingerprint: Data(count: 4))
 
         XCTAssertNil(rawMasterKeyEntry(), "an entry the load path could never match must not be written")
-        XCTAssertNil(RootKeyStore(service: service).loadMasterKey(rootKey: rootKey))
+        XCTAssertNil(RootKeyStore(service: service, dataDirectory: dataDirectory).loadMasterKey(rootKey: rootKey))
     }
 
     func testStoredValueIsFingerprintPlusMasterKey() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
-        RootKeyStore(service: service).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
+        RootKeyStore(service: service, dataDirectory: dataDirectory).storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
 
         let raw = try XCTUnwrap(rawMasterKeyEntry())
         XCTAssertEqual(raw.count, RootKeyStore.fingerprintByteLength + RootKeyStore.masterKeyByteLength)
@@ -140,8 +197,8 @@ final class RootKeyStoreMasterKeyTests: XCTestCase {
     }
 
     func testStoreOverwritesAnExistingEntry() throws {
-        let rootKey = try RootKeyStore(service: service).loadOrInitialize().key
-        let store = RootKeyStore(service: service)
+        let rootKey = try RootKeyStore(service: service, dataDirectory: dataDirectory).loadOrInitialize().key
+        let store = RootKeyStore(service: service, dataDirectory: dataDirectory)
         store.storeMasterKey(masterKey, rootKeyFingerprint: fingerprint(rootKey))
 
         let replacement = Data(repeating: 0x33, count: 32)

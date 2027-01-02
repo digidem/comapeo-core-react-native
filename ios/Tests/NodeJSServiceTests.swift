@@ -83,6 +83,21 @@ final class NodeJSServiceTests: XCTestCase {
         XCTAssertEqual(service.state, .error)
     }
 
+    func testMissingRootKeyWithBackendDataDerivesItsOwnPhase() throws {
+        let (service, _) = makeMockNodeService(
+            socketDir: testDir,
+            rootKeyProvider: { throw RootKeyStore.RootKeyError.missingWithBackendData }
+        )
+        let errorExpectation = expectation(description: "Derived to error")
+        service.onStateChange = { if $0 == .error { errorExpectation.fulfill() } }
+
+        let backend = try startServiceWithMockBackend(service)
+        defer { backend.stop() }
+        wait(for: [errorExpectation], timeout: 5)
+
+        XCTAssertEqual(service.getLastError()?.phase, "rootkey-missing")
+    }
+
     /// Native-local rootkey load failure during the boot handshake.
     /// `rootKeyProvider` throws → `sendInitFrame()` sets
     /// `backendState = .error(rootkey, ...)` → derives ERROR with phase

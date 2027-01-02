@@ -24,6 +24,15 @@ final class RootKeyStore {
         case unexpectedKeychainError(OSStatus)
         case wrongLength(Int)
         case randomGenerationFailed(Int32)
+        /// No rootkey in the Keychain, but the backend's databases exist.
+        case missingWithBackendData
+
+        var phase: String {
+            switch self {
+            case .missingWithBackendData: return RootKeyStore.phaseRootKeyMissing
+            default: return RootKeyStore.phaseRootKey
+            }
+        }
 
         var errorDescription: String? {
             switch self {
@@ -35,9 +44,17 @@ final class RootKeyStore {
                 return "Stored rootkey has wrong length: \(n) bytes (expected 16)"
             case .randomGenerationFailed(let status):
                 return "SecRandomCopyBytes failed: \(status)"
+            case .missingWithBackendData:
+                return "Root key is missing but backend data exists; refusing to generate a new identity"
             }
         }
     }
+
+    static let phaseRootKey = "rootkey"
+    static let phaseRootKeyMissing = "rootkey-missing"
+
+    // Must match DB_DIR_NAME in backend/lib/create-comapeo.js.
+    static let dbDirName = "sqlite-dbs"
 
     static let rootKeyByteLength = 16
     static let account = "rootkey.v1"
@@ -54,8 +71,10 @@ final class RootKeyStore {
     private static let metricMasterKeyStore = "masterkey.store"
 
     private let service: String
+    private let dataDirectory: String
 
-    init(service: String? = nil) {
+    init(service: String? = nil, dataDirectory: String) {
+        self.dataDirectory = dataDirectory
         // Fallback covers ad-hoc tooling without a bundle id (e.g. macOS
         // unit-test process). Production always has one.
         self.service = service
@@ -65,14 +84,26 @@ final class RootKeyStore {
 
     /// Generates and persists on first launch; subsequent calls return
     /// the stored bytes. Throws on keychain unavailable (device locked
-    /// since reboot) or wrong length — never silently regenerates.
+    /// since reboot), wrong length, or a missing key when the backend's
+    /// databases exist — never silently regenerates.
     func loadOrInitialize() throws -> RootKeyResult {
         if let existing = try load() {
             return RootKeyResult(key: existing, generated: false)
         }
+        if hasBackendData() {
+            throw RootKeyError.missingWithBackendData
+        }
         let fresh = try generate()
         try store(fresh)
         return RootKeyResult(key: fresh, generated: true)
+    }
+
+    // The backend creates its databases only after it receives the rootkey, so
+    // any entry here means a rootkey was stored on an earlier boot.
+    private func hasBackendData() -> Bool {
+        let dbDir = (dataDirectory as NSString).appendingPathComponent(RootKeyStore.dbDirName)
+        let entries = try? FileManager.default.contentsOfDirectory(atPath: dbDir)
+        return entries?.isEmpty == false
     }
 
     private func load() throws -> Data? {
