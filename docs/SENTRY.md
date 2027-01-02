@@ -136,8 +136,11 @@ on iOS). The JS getters and setters are in `src/sentry.ts`.
   initialises Sentry, so usage data and debug have no effect; their stored
   values are kept.
 - **Turning any toggle off** writes the value, then deletes the SDK's on-disk
-  envelope cache (`<cacheDir>/sentry/` on Android, `<Caches>/io.sentry/` on
-  iOS), so envelopes queued but not yet sent are dropped. The SDK in the
+  envelope caches (`<cacheDir>/sentry/` and `<cacheDir>/sentry-fgs/` on
+  Android, `<Caches>/io.sentry/` on iOS), so envelopes queued but not yet sent
+  are dropped. On Android the foreground service has its own cache directory
+  because each SDK resends every envelope file it finds, including ones the
+  other process is still uploading, which sent some metrics twice. The SDK in the
   current process stays initialised until the process ends.
 - **Turning diagnostics or usage data back on** resets the exit-telemetry
   anchors (see "App-exit telemetry").

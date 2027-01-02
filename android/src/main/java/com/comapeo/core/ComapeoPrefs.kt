@@ -189,15 +189,19 @@ internal class ComapeoPrefs(
             SharedPrefsStore(context.getSharedPreferences(name, Context.MODE_PRIVATE))
 
         /**
-         * Delete sentry-android's on-disk cache (`<cacheDir>/sentry/` — the SDK's
-         * documented default) so a `diagnosticsEnabled=false` flip can't ship
-         * anything from the current session on next launch. Best-effort: a
-         * filesystem error never blocks the privacy opt-out.
+         * Delete sentry-android's on-disk caches (`<cacheDir>/sentry/`, the SDK's
+         * default, used by the main process, and the service's own) so a
+         * `diagnosticsEnabled=false` flip can't ship anything from the current
+         * session on next launch. Best-effort: a filesystem error never blocks
+         * the privacy opt-out.
          */
         @JvmStatic
         fun wipeSentryOutbox(context: Context) {
             wipeSentryOutboxAt(File(context.cacheDir, "sentry"))
+            wipeSentryOutboxAt(File(context.cacheDir, SENTRY_FGS_CACHE_DIR))
         }
+
+        const val SENTRY_FGS_CACHE_DIR = "sentry-fgs"
 
         /** Path-taking variant for unit testing — production uses the [Context] overload. */
         @JvmStatic

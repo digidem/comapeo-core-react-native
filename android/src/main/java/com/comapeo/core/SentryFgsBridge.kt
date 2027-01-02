@@ -31,6 +31,7 @@ import io.sentry.logger.SentryLogParameters
 import io.sentry.protocol.SentryTransaction
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import java.io.StringReader
 import java.util.Date
 
@@ -81,6 +82,11 @@ object SentryFgsBridge {
 
             SentryAndroid.init(context.applicationContext) { options ->
                 options.dsn = config.dsn
+                // Not the default, which the main process's SDK also uses: each
+                // SDK resends any envelope file it finds, including ones the
+                // other process is still uploading.
+                options.cacheDirPath =
+                    File(context.applicationContext.cacheDir, ComapeoPrefs.SENTRY_FGS_CACHE_DIR).absolutePath
                 options.environment = config.environment
                 options.release = config.release
                 options.sampleRate = config.sampleRate ?: 1.0
