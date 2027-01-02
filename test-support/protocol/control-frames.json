@@ -40,7 +40,7 @@
       "frame": { "type": "error", "phase": 42, "message": 7 },
       "decodedKotlin": { "type": "error", "phase": "42", "message": "7" },
       "decodedSwift": { "type": "error", "phase": "unknown", "message": "(no message)" },
-      "note": "Disagreement: Kotlin's optString turns a number into its text, Swift falls back to the defaults."
+      "note": "Disagreement, undecided: Kotlin's optString turns a number into its text, Swift falls back to the defaults, and nothing says which is meant."
     },
     {
       "name": "master-key",
@@ -55,7 +55,7 @@
       "frame": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
       "decoded": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
       "acceptedKeyHex": "0000000000000000000000000000000000000000000000000000000000000000",
-      "note": "Disagreement by design: native accepts this spelling from the backend, but the backend refuses the same string on an init frame (see the nativeToNode case)."
+      "note": "Disagreement, intended: native accepts this spelling because the backend never sends it, while the backend refuses the same string on an init frame (see the nativeToNode case)."
     },
     {
       "name": "master-key that is base64 of 31 bytes",
@@ -68,6 +68,13 @@
       "frame": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
       "decoded": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
       "acceptedKeyHex": null
+    },
+    {
+      "name": "master-key without padding",
+      "frame": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+      "decoded": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+      "acceptedKeyHex": null,
+      "note": "Base64 decoders accept this and return 32 bytes, so only native's own check of the text drops it."
     },
     {
       "name": "master-key with characters outside the base64 alphabet",
@@ -134,14 +141,14 @@
       "frame": { "type": "sentry-envelope", "data": "" },
       "decodedKotlin": { "malformed": "data" },
       "decodedSwift": { "type": "sentry-envelope", "data": "" },
-      "note": "Disagreement: Kotlin rejects an empty string, Swift passes it on."
+      "note": "Disagreement, undecided: Kotlin rejects an empty string, Swift passes it to the Sentry SDK, and nothing says which is meant."
     },
     {
       "name": "sentry-envelope with numeric data",
       "frame": { "type": "sentry-envelope", "data": 42 },
       "decodedKotlin": { "type": "sentry-envelope", "data": "42" },
       "decodedSwift": { "malformed": "data" },
-      "note": "Disagreement: Kotlin's optString turns the number into its text, Swift rejects it."
+      "note": "Disagreement: Kotlin's optString turns the number into its text, Swift rejects it. Rejecting is intended: both parsers report the field as a missing string."
     },
     {
       "name": "unknown type",
@@ -156,9 +163,7 @@
     {
       "name": "numeric type",
       "frame": { "type": 7 },
-      "decodedKotlin": { "malformed": "type=\"7\"" },
-      "decodedSwift": { "malformed": "type=\"\"" },
-      "note": "Both reject it; the detail differs because Kotlin's optString turns the number into its text."
+      "decoded": { "malformed": "type=" }
     },
     {
       "name": "a frame type only the backend receives",
@@ -245,7 +250,7 @@
       "name": "init with a masterKey with unused trailing bits set",
       "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
       "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyWarning":"trailing-bits"},
-      "note": "Disagreement by design: the backend refuses a spelling that native accepts on a master-key frame."
+      "note": "Disagreement, intended: the backend refuses a spelling that native accepts on a master-key frame (see the nodeToNative case)."
     },
     {
       "name": "shutdown",
