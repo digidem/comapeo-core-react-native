@@ -198,17 +198,23 @@ data.
 
 **Error and fatal events are not trimmed.** They keep everything the SDK put in
 the three contexts, because device detail matters most after a crash. At the
-diagnostic tier only `culture` is removed; at the usage tier nothing is. So an
-error or fatal event carries, at both tiers:
+diagnostic tier only `culture` is removed; at the usage tier nothing is. The
+SDKs decide what that is, so the lists below are not complete; they name the
+fields that matter most for privacy. An error or fatal event carries, at both
+tiers:
 
 - **Android**: `device.id`, a random ID sentry-android stores per install and
-  sends unchanged until the app is uninstalled or its data cleared; also
-  `device.timezone`, `device.locale`, the device's boot time, screen size,
-  battery, free-memory and free-storage figures, exact storage size, kernel
-  version, OS build, app name and the app's permission list.
+  sends unchanged until the app is uninstalled or its data cleared; and
+  everything else the SDK collects, including `device.timezone`,
+  `device.locale`, whether the device is rooted, whether the app was in the
+  foreground, network type, the device's boot time, battery, screen size, free
+  memory and storage, exact storage size, kernel version, OS build, app name
+  and the app's permission list.
 - **iOS**: `app.device_app_hash`, a hash sentry-cocoa makes from the device's
   vendor ID, its model and the app ID, which stays the same until every app
-  from the same vendor is uninstalled; also `device.locale`, screen size,
+  from the same vendor is uninstalled; and everything else the SDK collects,
+  including the name of the screen on display (`app.view_names`),
+  `device.locale`, whether the device is jailbroken, battery, screen size,
   free memory, the app's start time, kernel version, OS build and app name.
 
 `device.id` and `app.device_app_hash` link all of one install's error and
@@ -243,7 +249,9 @@ the current UTC `YYYY-MM`, so `user.id` does not link one month's events to
 the next. With usage data on it is `permanent`, so cohort analysis works.
 Error and fatal events also carry an ID that never rotates (see "Context
 trimming on native events"), so the monthly rotation only unlinks metrics,
-traces, warnings and messages.
+and the warnings, messages and traces that the native layer and the backend
+send. On Android, every event and trace from the RN layer also carries
+`device.id`.
 
 Native derives the value at launch and hands it to each SDK: the native scope,
 `--sentryUserId` for the backend, and `sentryConfig.userId`, which
@@ -292,16 +300,23 @@ else it is a `Buffer`, which a base64-shape rule would not match, and the
 encoding is not guaranteed to stay base64. A `Buffer` or typed array printed
 next to a key name by `util.inspect` or `JSON.stringify` is redacted whole, and
 to the end of the string if the text was cut before its closing character.
-Other binary shapes (`ArrayBuffer`, `DataView`, a `Map` entry) are redacted
-only up to the first space. IPC code still never logs payloads.
+Other binary shapes (`ArrayBuffer`, `DataView`, a `Map` entry, and the
+`Buffer(3) [Uint8Array] [ 1, 2, 3 ]` form `util.inspect` prints with
+`customInspect: false`) are redacted only up to the first space. IPC code
+still never logs payloads.
+
+Neither copy looks at `event.tags`, the transaction name, `event.user` or the
+fingerprint. Every tag the module sets is a constant, a version, a phase name
+or an RPC method name; free text a host puts in a tag is sent as it is.
 
 Where it is wired:
 
 - **RN**: `beforeSend`, `beforeBreadcrumb` and `beforeSendLog` in
   `initSentry()`, ahead of any host hook, and `beforeSendTransaction`, which
-  runs after every event processor. The other event types (feedback, replay,
-  profiles) have no such hook, so the scrubber is also an event processor on
-  the global scope; a processor the host adds later runs after it.
+  runs after every event processor. Feedback has no such hook, so the
+  scrubber is also an event processor on the global scope; a processor the
+  host adds later runs after it. A profile, if the host turns profiling on,
+  is not scrubbed; it holds stack frames, not messages.
 - **Backend**: an event processor, which runs for every event type, plus
   `beforeSendLog`.
 - **Native**: neither copy runs on what the native SDKs capture themselves.
@@ -318,16 +333,15 @@ attribute name is on a forbidden list (device model and ID, OS version,
 screen, locale, timezone, project and peer IDs, keys) or whose attribute value
 looks like a coordinate. The list is copied in `src/sentry-scrub.ts`,
 `backend/before-send.js`, `SentryMetricScrub.kt` and `SentryMetricScrub.swift`.
-The native SDKs add `device.model` and `os.version` to every metric after our
-code has passed its attributes, so native metrics are checked again in the
-SDK's metric `beforeSend` hook, which removes forbidden attributes and drops a
-metric with a forbidden name or value. The hook is set at init on iOS and in
-the Android foreground service. In the Android app process
-`@sentry/react-native` starts the SDK, so the module adds the hook, after any
-already set, once that SDK is up and before it emits the exit metrics; from
-then on it also applies to native metrics the host emits in that process,
-until a JS reload restarts the SDK. `user.id` is still sent with every
-metric.
+The native SDKs add `device.model` and `os.version` to every metric after that
+check, so each native SDK also has a metric `beforeSend` hook that removes
+forbidden attributes, drops a metric with a forbidden name or value and, on
+Android, sets `device.family` to `Android`. iOS sets it at init. Android's
+`SentryMetricEmit` adds it, after any hook already set, whenever the module
+emits a native metric, because the app-process SDK belongs to
+`@sentry/react-native`. Native metrics the host emits in the app process after
+the module's first (the exit metrics, at start-up) pass through it too, until
+a JS reload restarts the SDK. `user.id` is still sent with every metric.
 
 ## How backend telemetry reaches the native SDKs
 

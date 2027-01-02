@@ -481,6 +481,12 @@ diagnostics off or no DSN was configured.
 `Sentry.init` call made afterwards is not detected: it replaces the module's
 client, and you lose its scrubbing and fixed settings.
 
+On Android the module adds a filter to the native SDK's metrics in the app
+process when it sends its own: native metrics your own Kotlin or Java code
+emits there afterwards lose `device.model`, `os.version` and the other
+attributes listed under [Scrubbers](docs/SENTRY.md#scrubbers), and have
+`device.family` set to `Android`.
+
 ### The `/sentry` entry point
 
 - `initSentry(options?)`: set up Sentry, as above.

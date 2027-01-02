@@ -419,7 +419,7 @@ export function initSentry(options: InitSentryOptions = {}): void {
     globalScope.setTag("comapeo.rn.sha", COMAPEO_MODULE_GIT_SHA);
   }
   globalScope.setContext("comapeoBackend", BACKEND_MODULES);
-  // For the event types with no beforeSend hook of their own (feedback, replay, profile).
+  // Feedback events have no beforeSend hook of their own.
   globalScope.addEventProcessor((event) => {
     scrubEvent(event);
     return event;
