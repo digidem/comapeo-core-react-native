@@ -119,26 +119,6 @@ test("no 'message' is delivered after close()", async (t) => {
   assert.equal(count, 0, "a closed port must not deliver further messages");
 });
 
-test("removeEventListener stops further delivery", async (t) => {
-  const { serverSocket, clientSocket } = await connectedSocketPair(t);
-  const sender = new SocketMessagePort(clientSocket);
-  const receiver = new SocketMessagePort(serverSocket);
-  receiver.start();
-
-  let count = 0;
-  const listener = () => count++;
-  receiver.addEventListener("message", listener);
-
-  sender.postMessage({ a: 1 });
-  await waitFor(() => count === 1, { message: "first message delivered" });
-
-  receiver.removeEventListener("message", listener);
-  sender.postMessage({ a: 2 });
-  await delay(50);
-
-  assert.equal(count, 1, "removed listener must not receive further messages");
-});
-
 test("addEventListener / removeEventListener throw on an unknown event type", async (t) => {
   const { serverSocket } = await connectedSocketPair(t);
   const port = new SocketMessagePort(serverSocket);

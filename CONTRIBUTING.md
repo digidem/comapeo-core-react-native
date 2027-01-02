@@ -80,9 +80,9 @@ foreground service's start-up, for example, takes about ten times as long.
 
 ## Tests
 
-Before opening a pull request, run `npm run lint`, `npm test` and
-`npm run test:scripts`, which is what the `Lint & Unit Tests` check runs. If you
-changed `backend/`, also run `npm run backend:test`: CI does not run it.
+Before opening a pull request, run `npm run lint`, `npm test`,
+`npm run test:scripts` and `npm run backend:test`, which is what the
+`Lint & Unit Tests` check runs.
 
 | Layer | Command | Needs |
 |---|---|---|

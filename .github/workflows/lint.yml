@@ -45,3 +45,10 @@ jobs:
 
       - name: Script tests
         run: npm run test:scripts
+
+      # The root install does not install the backend's own dependencies.
+      - name: Install backend dependencies
+        run: npm run backend:install
+
+      - name: Backend unit tests
+        run: npm run backend:test
