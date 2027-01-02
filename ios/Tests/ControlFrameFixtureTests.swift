@@ -23,6 +23,25 @@ final class ControlFrameFixtureTests: XCTestCase {
         return dir
     }
 
+    // MARK: - Fixture shape
+
+    /// An empty list or a misspelt key would otherwise skip cases silently.
+    func testFixtureCasesUseOnlyTheKeysTheseTestsRead() {
+        let shared: Set = ["name", "frame", "raw", "sent", "from", "note"]
+        let lists: [(String, [ProtocolFixtures.Case], Set<String>)] = [
+            ("nodeToNative", ProtocolFixtures.nodeToNativeCases,
+             shared.union(["decoded", "decodedKotlin", "decodedSwift", "acceptedKeyHex"])),
+            ("nativeToNode", ProtocolFixtures.nativeToNodeCases, shared.union(["node"])),
+        ]
+        for (direction, cases, known) in lists {
+            XCTAssertFalse(cases.isEmpty, direction)
+            for fixtureCase in cases {
+                let unknown = Set(fixtureCase.keys).subtracting(known)
+                XCTAssertEqual(unknown, [], "\(direction): \(fixtureCase["name"] ?? "?")")
+            }
+        }
+    }
+
     // MARK: - Node backend to native
 
     func testEveryNodeToNativeCaseParsesAsTheFixtureSays() {
@@ -95,6 +114,7 @@ final class ControlFrameFixtureTests: XCTestCase {
             Set(stored.keys.map(ProtocolFixtures.hex)),
             Set(accepted.map { $0["acceptedKeyHex"] as! String })
         )
+        XCTAssertEqual(service.state, .started, "a dropped master-key frame is not an error")
     }
 
     // MARK: - Native to node backend

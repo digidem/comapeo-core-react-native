@@ -32,6 +32,15 @@ final class WireFramingFixtureTests: XCTestCase {
         super.tearDown()
     }
 
+    /// An empty list would otherwise pass the two tests below.
+    func testFixturesHoldStreamsWithOnlyTheKeysTheseTestsRead() {
+        let streams = ProtocolFixtures.wireFraming["streams"] as! [[String: Any]]
+        XCTAssertFalse(streams.isEmpty)
+        for stream in streams {
+            XCTAssertEqual(Set(stream.keys), ["name", "payloads", "hex"])
+        }
+    }
+
     func testSendMessageWritesTheFixtureBytes() throws {
         for (index, stream) in Self.streams.enumerated() {
             let server = try startServer(name: "send-\(index).sock")
