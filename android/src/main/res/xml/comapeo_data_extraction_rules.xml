@@ -1,17 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Excludes the rootkey-bearing SharedPreferences from cloud backup and
-  device-to-device transfer. The encrypted blob is useless without the
-  AndroidKeyStore wrapper key (which never leaves the device), but
-  excluding the file avoids leaking metadata and muddying restore
-  semantics. Android 12+ honours this file via
-  android:dataExtractionRules in AndroidManifest.xml.
+  Android 12+. The keys cannot be decrypted on another device, and the
+  backend's data cannot be opened without them, so neither is backed up or
+  transferred. Keep both sections and comapeo_backup_rules.xml in step;
+  docs/KEY-STORAGE.md ("Backups, restores and reinstalls") explains each entry.
 -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="comapeo-core.xml" />
+        <exclude domain="sharedpref" path="SecureStore.xml" />
+        <exclude domain="file" path="sqlite-dbs" />
+        <exclude domain="file" path="core-storage" />
+        <exclude domain="file" path="maps" />
+        <exclude domain="file" path="nodejs-project" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="comapeo-core.xml" />
+        <exclude domain="sharedpref" path="SecureStore.xml" />
+        <exclude domain="file" path="sqlite-dbs" />
+        <exclude domain="file" path="core-storage" />
+        <exclude domain="file" path="maps" />
+        <exclude domain="file" path="nodejs-project" />
     </device-transfer>
 </data-extraction-rules>

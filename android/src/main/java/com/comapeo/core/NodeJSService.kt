@@ -977,6 +977,8 @@ class NodeJSService(
     }
 
     private fun shouldCopyAssets(): Boolean {
+        // Backup rules exclude the directory but not the marker below.
+        if (!nodeProjectDir.isDirectory) return true
         val prefs = getSharedPreferences(sharedPrefsName, MODE_PRIVATE)
         val lastUpdateTime = prefs.getLong(APK_LAST_UPDATE_TIME_KEY, -1)
         val currentUpdateTime = packageManager.getPackageInfo(packageName, 0).lastUpdateTime
