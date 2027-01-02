@@ -2,7 +2,7 @@ name: Bump first-party dep
 
 # Opens a PR bumping one just-published first-party package, triggered by a
 # repository_dispatch from that package's release workflow. Updates wherever the
-# package appears in / and /backend: as a direct dep (rewrites the pinned range)
+# package appears in /, /backend and /apps/e2e: as a direct dep (rewrites the pinned range)
 # or only transitively (refreshes the lockfile). Lockfile-only — CI does the real
 # install. Dependabot (cooldown-exempt, daily) is the fallback if a dispatch is
 # ever missed.
@@ -54,7 +54,9 @@ jobs:
       - name: Bump in lockfiles
         run: | #shell
           set -euo pipefail
-          for dir in . backend; do
+          # apps/e2e imports @comapeo/core's types and helpers, so it must test
+          # against the version the backend ships.
+          for dir in . backend apps/e2e; do
             ( cd "$dir"
               if npm ls "$PACKAGE" --depth=0 --package-lock-only >/dev/null 2>&1; then
                 # Direct dep: exact pins won't move under `npm update`, so reinstall
