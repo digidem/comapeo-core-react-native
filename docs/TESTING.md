@@ -134,9 +134,8 @@ next push. Adding any label also cancels and restarts an e2e run that is in
 progress on that PR.
 
 A manual run on `main` runs everything. On any other branch the Device Farm job
-cannot use its AWS environment (see "AWS Device Farm"), so it fails and the
-gate fails with it, even when BrowserStack passes. Use `run-e2e` on the pull
-request instead.
+cannot use its AWS environment (see "AWS Device Farm"), so it fails. Use
+`run-e2e` on the pull request instead.
 
 ## The merge queue and required checks
 
@@ -165,8 +164,8 @@ Three rules shape the workflows:
   `e2e-reusable.yml`) always runs and decides. It passes when e2e was not
   needed, or when every build, upload and test job succeeded. It fails if any
   of them failed or was cancelled, and it fails closed if the change detection
-  itself failed. A skipped Device Farm job is accepted only on `pull_request`
-  events, where that job never runs.
+  itself failed. The Device Farm job is the exception: for now its failure
+  only adds a warning (see "AWS Device Farm").
 
 Draft pull requests get no `e2e / Gate`. The check appears when the PR is
 marked ready for review.
@@ -204,9 +203,53 @@ Inside `e2e-reusable.yml` no job both runs PR code and holds a secret:
 | `test-android`, `test-ios` | no: the BrowserStack action is checked out from the base ref | BrowserStack |
 | `test-android-devicefarm` | no: script and flow are checked out from the base ref | AWS role |
 
-Untrusted builds also use their own cache-key prefix (`cache_key_prefix`), and
-GitHub does not let `pull_request_target` runs write to the Actions cache, so
-an untrusted build cannot seed a cache that a later trusted build restores.
+GitHub does not let `pull_request_target` runs write to the Actions cache, and
+the build job sets `cache-read-only: true` on `setup-gradle` as well, so an
+untrusted build cannot seed a cache that a later trusted build restores.
+
+### The Actions policy `e2e-trusted.yml` depends on
+
+Since 2 December 2026 GitHub
+[blocks `pull_request_target` by default](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target)
+in public repositories. A blocked run ends as `startup_failure` with no jobs,
+so `safe-to-test` does nothing and is not removed on new commits.
+
+A repository admin allows the event under **Settings → Actions → Policies**,
+with an active policy that targets only `.github/workflows/e2e-trusted.yml`
+and allows only `pull_request_target`. Don't widen it to other workflows: the
+`safe-to-test` review and the job split above are what make the event
+acceptable here. The same thing through the API:
+
+```bash
+gh api -X POST repos/digidem/comapeo-core-react-native/actions/policies --input - <<'JSON'
+{
+  "name": "Allow pull_request_target for e2e-trusted",
+  "enforcement": "active",
+  "conditions": {
+    "workflow_path": {
+      "include": [".github/workflows/e2e-trusted.yml"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "restrict_action_events",
+      "parameters": { "allowed_events": ["pull_request_target"] }
+    }
+  ]
+}
+JSON
+```
+
+If a run is blocked, **Policy insights** on the same settings page says why.
+Two limits:
+
+- **A label added while the event was blocked does nothing.** The workflow
+  starts only when the label is added, and a stale label may be older than the
+  current diff. Remove `safe-to-test`, review the PR again, then add it back.
+- **The policy restores Dependabot PRs only.** On a fork PR the run starts but
+  fails, because `actions/checkout` refuses fork code on `pull_request_target`
+  unless a step sets `allow-unsafe-pr-checkout: true`, and none does.
 
 ## The device e2e suite
 
@@ -259,6 +302,12 @@ repository variable, through `scripts/devicefarm/run.sh`. The script uploads
 the APK and flow, runs them under `testspec-android.yml`, stops the run if it
 overruns, and fails unless every device passes.
 
+**A failure currently only warns.** In December 2026 AWS stopped offering the
+configured devices, so `gate` passes with a warning when this job fails
+([#354](https://github.com/digidem/comapeo-core-react-native/issues/354)).
+Until that is resolved nothing in CI covers 32-bit ARM: test each release on a
+real 32-bit phone before publishing.
+
 AWS access uses GitHub's OIDC tokens (short-lived tokens that identify the
 workflow run) to assume a role, so there are no stored AWS keys. The role
 trusts only this repository's `devicefarm` environment, and that environment
@@ -269,9 +318,8 @@ the queue, on manual runs from `main` and on `safe-to-test` runs (whose ref is
 While Device Farm runs on free trial minutes, `DEVICEFARM_TRIAL_ONLY=true`
 makes the script refuse to start unless the remaining trial minutes cover every
 device running to its 15-minute limit. An AWS budget on the account is a second
-cap. Either one fails the job, and so the gate: when the trial minutes run out,
-the merge queue blocks until Device Farm is funded or the job is removed from
-the gate.
+cap. Either one fails the job. Once the job blocks the gate again, running out
+of trial minutes will block the merge queue until Device Farm is funded.
 
 ## What CI does not cover
 
@@ -280,5 +328,6 @@ the gate.
 - Android below 9. API 24 (Android 7.0) is the oldest supported version, but
   the emulator runs API 30, BrowserStack starts at Android 11, and the oldest
   phone in Device Farm's `low-end` set runs Android 9.
+- 32-bit ARM, while the Device Farm job only warns (see "AWS Device Farm").
 - Background and foreground transitions. The flows launch, force-stop and
   relaunch; none of them sends the app to the background and back.

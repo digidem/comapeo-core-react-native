@@ -13,7 +13,7 @@ orientation start with [AGENTS.md](./AGENTS.md); how the runtime works is in
 - Node.js 24, pinned in [.nvmrc](./.nvmrc) (`fnm use` or `nvm use` picks it up).
 - For iOS: macOS with Xcode 26.4 or later, which Expo SDK 56 requires.
 - For Android: Android Studio or the Android SDK, and Java 17. Gradle downloads
-  the NDK version the module pins (`android/build.gradle`) if it is missing.
+  the NDK if it is missing. The module builds with the app's NDK version.
 - For local end-to-end runs: [Maestro](https://docs.maestro.dev)
   (`curl -fsSL "https://get.maestro.mobile.dev" | bash`), which also needs
   Java 17 or later.
@@ -206,8 +206,9 @@ its `label` job), and `.github/release.yml` groups the release notes by label:
 `feat` under Features, `fix` under Bug Fixes, a `deps` scope under
 Dependencies, and a `!` after the type or a `BREAKING CHANGE:` footer in the
 description under Breaking Changes. Don't set these labels by hand; edit the
-title instead. Add `skip-changelog` to leave a pull request out of the release
-notes.
+title instead. The exception is a pull request from a fork, which the workflow
+cannot label: a maintainer adds the label before merging. Add `skip-changelog`
+to leave a pull request out of the release notes.
 
 ## Dependency updates
 
