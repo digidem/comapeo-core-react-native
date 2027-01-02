@@ -21,8 +21,8 @@ compare two builds on a device before merging, and how to read the results.
   V8 sizes its heap from the device's RAM.
 - Each backend start writes one `[comapeo.memory] boot {…}` line to the log,
   3 s after `ready`, whether or not telemetry is on. The harness reads that
-  line, so it needs no root access. The same snapshot is sent
-  to Sentry as four gauges, then again every 60 s: see
+  line, so it needs no root access. The same snapshot is sent to Sentry as
+  four gauges, then again every 60 s: see
   [SENTRY.md](./SENTRY.md#backend-memory-gauges).
 
 ## What is measured
@@ -81,7 +81,7 @@ npm run bench:report -- benchmark-results/before.json \
 
 - With no `--apk` or `--ab` the script first makes a Release build of
   `apps/integration`. `--skip-build` measures what is already installed.
-  Never benchmark a debug build.
+  Never benchmark a debug build: its service starts about ten times slower.
 - `--device <serial>` is required when more than one device is attached.
 - `--duration <seconds>` is how long each boot is watched (default 20).
   `--abi` and `--out` set the build's ABI (CPU architecture, default
