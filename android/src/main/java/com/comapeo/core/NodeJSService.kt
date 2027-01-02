@@ -64,6 +64,12 @@ fun extractedAssetName(assetName: String): String =
     if (assetName.endsWith(".gz$ANDROID_GZ_MASK")) assetName.removeSuffix(ANDROID_GZ_MASK)
     else assetName
 
+/** The boot error for a failed root key load; a missing key keeps its own phase. */
+internal fun rootKeyErrorInfo(e: Exception) = NodeJSService.ErrorInfo(
+    (e as? RootKeyException)?.phase ?: RootKeyStore.PHASE_ROOTKEY,
+    e.message ?: e.javaClass.simpleName,
+)
+
 /** Bound on `ipcDeferred.await()` in [sendErrorNativeFrame] so a never-completing
  *  deferred (FGS failed before NodeJSIPC was constructed) doesn't pin a coroutine. */
 private const val SEND_ERROR_NATIVE_TIMEOUT_MS = 2_000L
@@ -750,7 +756,7 @@ class NodeJSService(
             }
             result.key
         } catch (e: Exception) {
-            val phase = (e as? RootKeyException)?.phase ?: RootKeyStore.PHASE_ROOTKEY
+            val info = rootKeyErrorInfo(e)
             // FGS-scope capture; the same exception is re-captured on the main-process
             // JS adapter via error-native re-broadcast — Sentry de-dupes by fingerprint.
             logException(
@@ -758,7 +764,7 @@ class NodeJSService(
                 e,
                 message = "Failed to load rootkey",
                 tags = mapOf(
-                    SentryTags.PHASE to phase,
+                    SentryTags.PHASE to info.phase,
                     SentryTags.STATE to "ERROR",
                     SentryTags.SOURCE to "rootkey-store",
                 ),
@@ -766,7 +772,6 @@ class NodeJSService(
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.finishSpan(sp, "internal_error")
             }
-            val info = ErrorInfo(phase, e.message ?: e.javaClass.simpleName)
             sendErrorNativeFrame(info.phase, info.message)
             applyAndEmit(error = info) {
                 it.copy(backendState = BackendState.Error(info.phase, info.message))
