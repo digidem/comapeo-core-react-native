@@ -88,8 +88,8 @@ final class NodeJSServiceTests: XCTestCase {
     /// `backendState = .error(rootkey, ...)` → derives ERROR with phase
     /// `rootkey` and the thrown error's localizedDescription as message.
     /// This is a mirror on iOS of the FGS-side rootkey path on Android;
-    /// without this test the iOS-only branch of the §5.5 §1 (Errors) doc
-    /// section is unverified end-to-end.
+    /// without this test the iOS branch of "Native errors" in
+    /// docs/ARCHITECTURE.md is unverified end-to-end.
     func testRootKeyLoadFailureDerivesError() throws {
         struct RootKeyError: Error, LocalizedError {
             var errorDescription: String? { "test rootkey unavailable" }
@@ -142,8 +142,8 @@ final class NodeJSServiceTests: XCTestCase {
 
     /// Backend sends an `error` frame post-`ready`. The service should
     /// transition from STARTED to ERROR carrying the frame's phase and
-    /// message. Verifies the §5.5 §2 path (backend-reported failures
-    /// reach native via the control socket) end-to-end, not just at the
+    /// message. Verifies the "Backend errors" path in docs/ARCHITECTURE.md
+    /// (backend failures reach native via the control socket) end-to-end, not just at the
     /// `ControlFrame.parse` level.
     func testBackendErrorFrameDerivesError() throws {
         let (service, _) = makeTestService()
