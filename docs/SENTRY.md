@@ -46,7 +46,7 @@ release:
 | Android app process, native | sentry-android | the RN SDK's native init, triggered by `initSentry()` | `main` / `native` |
 | Android `:ComapeoCore` | sentry-android | `SentryFgsBridge.init` from `ComapeoCoreService.onCreate` | `fgs` / `native` |
 | iOS, native | sentry-cocoa | `SentryNativeBridge.initFromConfig` from `AppLifecycleDelegate` `didFinishLaunching` | `main` / `native` |
-| Node backend | `@sentry/node-core` | `backend/loader.mjs`, only when `--sentryDsn` is passed | `fgs` / `node` |
+| Node backend | a client built from `@sentry/core` (see "The backend's SDK") | `backend/loader.mjs`, only when `--sentryDsn` is passed | `fgs` / `node` |
 
 Android creates a fresh `Application` object in each process, so the host's
 SDK never reaches `:ComapeoCore` and the bridge starts a second sentry-android
@@ -325,10 +325,63 @@ removed, the fallback is to vendor sentry-cocoa's `Sources/Swift/Protocol/Codabl
 `PrivateSentrySDKOnly` is visible only to the CocoaPods build, so the envelope
 path compiles to nothing under `swift test`.
 
-The backend loads its SDK lazily: `loader.mjs`, the entry point on both
-platforms, imports `lib/sentry-init.js` (`@sentry/node-core` and the
-OpenTelemetry SDK, in their own chunk) only when `--sentryDsn` is present. No
-auto-instrumentation is registered, so `import-in-the-middle` is not used.
+## The backend's SDK
+
+The backend does not use `@sentry/node`. `backend/lib/sentry-init.js` builds a
+small client from `@sentry/core`, the backend's only Sentry runtime
+dependency, the way `@sentry/deno` and `@sentry/vercel-edge` do. The reason is
+in [DECISIONS.md](./DECISIONS.md#the-backends-sentry-client-is-built-from-sentrycore).
+
+- **The client** is a `ServerRuntimeClient` subclass bound with `initAndBind`,
+  using the forwarding transport above and Node's stack-line parser.
+- **Async context** comes from `backend/lib/als-async-context.js`, an
+  `AsyncLocalStorage` strategy. Without it `@sentry/core` loses the current
+  scope and span across an `await`. Sentry SDK v11 ships the same strategy in
+  `@sentry/server-utils`; use that in place of this file when upgrading.
+- **Default integrations** are `eventFilters`, `functionToString`,
+  `linkedErrors` and a small one that sets `contexts.app` (start time and
+  memory). `consoleIntegration` is added under `debug`.
+- **Kept the same as `@sentry/node-core`**, so existing issues and dashboards
+  still match: `sdk.name` is `sentry.javascript.node-core`, and each stack
+  frame carries the `module` attribute that Sentry groups issues by.
+
+The bundle has two Sentry chunks, loaded differently:
+
+| Chunk | Size | Loaded | Holds |
+|---|---|---|---|
+| `chunks/sentry-*.mjs` | about 10 KB | always | the adapter: `lib/sentry.js`, `lib/metrics.js`, `before-send.js`, `lib/node-resources.js` |
+| `chunks/sentry-init-*.mjs` | about 85 KB | only with `--sentryDsn` | `@sentry/core` and `lib/sentry-init.js` |
+
+**The adapter must never import `@sentry/core`.** It is on the path every boot
+takes, and each of its exports does nothing until `sentry-init.js` passes the
+SDK in. When adapter code needs another SDK function, add it to the `SentrySdk`
+object in `sentry-init.js`; a function missing from that object can fail
+silently at runtime: `captureFatal` and `captureWarning` catch their own
+errors.
+
+`loader.mjs`, the entry point on both platforms, imports `lib/sentry-init.js`
+before `index.mjs`, so the client and the async context exist before any code
+can open a span.
+
+What the backend's SDK does not have:
+
+- **No auto-instrumentation.** Every span (boot, RPC, sync session, shutdown)
+  is created by hand in `backend/lib/sentry.js`. Nothing is patched at load
+  time, so `import-in-the-middle` is not used.
+- **No OpenTelemetry.** No tracer provider is registered, so OpenTelemetry
+  spans emitted by a dependency go nowhere.
+- **No HTTP transport** (see above) and **no outbound-HTTP breadcrumbs**, so a
+  backend event does not show requests such as a map download.
+- **No `contextLines`, `localVariables`, `modules`, `childProcess`,
+  `processSession`, `systemError` or `requestData` integrations.** Source
+  context comes from the uploaded sourcemaps, and the native SDKs own
+  release-health sessions.
+- **No uncaught-exception or unhandled-rejection integrations.** `handleFatal`
+  in `backend/index.js` owns that path.
+- **No timer for client reports** (Sentry's count of events dropped by
+  scrubbing, sampling or rate limits). They go out on `flush`, which shutdown
+  calls.
+
 Debug IDs and sourcemaps are covered in [BUILD.md](./BUILD.md#sourcemaps); the
 upload command is in the README under
 ["Uploading debug files"](../README.md#uploading-debug-files).
@@ -708,11 +761,11 @@ SENTRY_AUTH_TOKEN=... node scripts/sentry-tripwire.mjs \
 (`.github/workflows/sentry-tripwire.yml`) runs it on manual dispatch; it does
 not build or launch an app.
 
-Two of its checks do not match what the native SDKs send today: it expects the
-boot transaction's `op` to be `comapeo.boot` (native sends `boot`), and on
-Android it expects `contexts.device.family` to be `Android` (see "Context
-trimming on native events"). Read the rest of its output. Breadcrumbs,
-duplicate init and the event JSON stay manual checks.
+It expects the boot transaction's `op` to be `boot`. On Android it accepts any
+`contexts.device.family` except `Google` or a missing value, because
+sentry-android overwrites the module's `Android` with its own (see "Context
+trimming on native events"). Breadcrumbs, duplicate init and the event JSON
+stay manual checks.
 
 ## Decisions
 
@@ -729,7 +782,7 @@ is not a secret; the root key is, which is why it travels in the init frame
 (see [DECISIONS.md](./DECISIONS.md#keys-are-sent-over-the-control-socket-not-in-arguments)).
 
 **Backend telemetry goes through the native SDK.** The native SDKs already
-cache offline, retry, back off and honour rate limits; the Node SDK's HTTP
+cache offline, retry, back off and honour rate limits; Sentry's Node HTTP
 transport drops envelopes when offline. Error events are decoded natively so
 they get native context. Everything else stays an opaque envelope because
 sentry-cocoa has no public transaction decoder, and one path on both platforms
@@ -745,5 +798,7 @@ already a crash of the native process, which the native SDK reports. The stall
 integrations need the V8 inspector or an unbuilt addon.
 
 **`@comapeo/core` spans are not forwarded.** `@comapeo/core` emits no
-OpenTelemetry spans today. Forwarding them is tracked in
+OpenTelemetry spans today, and the backend registers no OpenTelemetry tracer
+provider to receive them. Forwarding would need a small shim that re-emits the
+spans of interest with `startInactiveSpan`; it is tracked in
 [#81](https://github.com/digidem/comapeo-core-react-native/issues/81).

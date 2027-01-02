@@ -148,3 +148,56 @@ iOS runs Node in the app process and does not strictly need the handshake,
 but one boot path for both platforms is simpler than two.
 
 **Rejected.** Passing the root key as an argument, tried in a prototype.
+
+## The backend's Sentry client is built from `@sentry/core`
+
+**Decision.** The backend does not depend on `@sentry/node` or
+`@sentry/node-core`. `backend/lib/sentry-init.js` assembles a small client
+from `@sentry/core`, as `@sentry/deno` and `@sentry/vercel-edge` do. August
+2026.
+
+**Why.** `@sentry/node-core` brings `@sentry/opentelemetry` and the
+OpenTelemetry SDK with it. In the bundle that was a 442 KB chunk, parsed and
+run on every boot that has a DSN, which is every production boot, at the
+moment Android is most likely to kill the foreground service for memory. The
+backend used almost none of it: it registers no auto-instrumentation, sends
+through its own transport, handles fatal errors itself, and leaves device
+context to the native SDKs. `@sentry/core` has its own tracing, with every
+function the backend calls.
+
+Measured on a Pixel 7a (API 34) emulator with release builds, medians:
+
+| | `@sentry/node-core` | `@sentry/core` only |
+|---|---:|---:|
+| Sentry chunk, minified | 442 KB | 85 KB |
+| All backend JS | 3,332 KB | 2,955 KB |
+| SDK load and init (`boot.loader-import-sentry-node`) | 1,118 ms | 200 ms |
+| Service process memory (PSS) after `ready` | 107 MB | 103 MB |
+| Service process peak memory (RSS) | 245 MB | 238 MB |
+| Service CPU time at `ready` | 6.12 s | 5.86 s |
+
+In production the same SDK load and init span ran at p50 101 ms and p95 567 ms
+over 30 days before the change.
+
+Memory is the firm result. Boot time improves by only about 4%: the import of
+`index.mjs` that follows takes 0.6 to 0.9 s longer, probably because V8 now
+grows its heap there instead of during SDK load. That cause is not confirmed.
+
+**Given up.** Breadcrumbs for outbound HTTP requests, source-context lines
+and local variables on stack frames, and the OpenTelemetry tracer provider,
+so OpenTelemetry spans from a dependency can no longer be collected without
+extra code. The full list is in
+[SENTRY.md](./SENTRY.md#the-backends-sdk).
+
+**Rejected.**
+
+- **Named imports from `@sentry/node-core`**, so the bundler can drop unused
+  exports. The chunk shrank by 95 KB but load time and memory did not change:
+  the cost is the code that runs at import and init, which stays.
+- **`@sentry/node-core` without OpenTelemetry.** Not possible: its scope and
+  context handling is the OpenTelemetry context manager.
+- **Waiting for Sentry.** No lighter Node SDK was announced for v10.
+
+**What would change this.** Sentry SDK v11's `@sentry/node` no longer sets up
+OpenTelemetry by default, and `@opentelemetry/api` is its only OpenTelemetry
+dependency. Re-measure against it when upgrading.

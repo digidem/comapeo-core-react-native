@@ -479,7 +479,8 @@ One line per tracked file of the module itself: `src/`, `backend/`,
 - `lib/default-online-style-url.js`: the map style used when the host sets none.
 - `lib/compile-cache.js`: writes V8's code cache to disk after `ready`.
 - `lib/sentry.js`: Sentry adapter: flag definitions, boot trace, spans, the RPC hook, captures.
-- `lib/sentry-init.js`: imports and starts the Sentry SDK; loaded only when a DSN is set.
+- `lib/sentry-init.js`: builds the Sentry client from `@sentry/core` and starts it; loaded only when a DSN is set.
+- `lib/als-async-context.js`: keeps Sentry's scope and active span across `await`.
 - `lib/sentry-frame.js`: turns a Sentry envelope into a control frame.
 - `lib/metrics.js`: backend metric names and wrappers.
 - `lib/sync-observer.js`: sync-session telemetry.

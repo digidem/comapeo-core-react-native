@@ -199,8 +199,8 @@ export function setApplicationUsageData(value: boolean): Promise<void> {
  * unset). See [getDiagnosticsEnabled] for the saved-vs-active distinction.
  * This is the raw saved toggle; the 72h auto-off is applied natively at
  * launch, so a still-`true` value here means "on, pending the next-launch
- * expiry check". `debug` gates per-RPC traces, `@comapeo/core` OTel spans,
- * backend `consoleIntegration`, and `rpc.args` capture.
+ * expiry check". `debug` gates per-RPC traces, backend
+ * `consoleIntegration`, and `rpc.args` capture.
  */
 export function getDebugEnabled(): boolean {
   return livePreferences().debug;
