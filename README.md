@@ -208,6 +208,13 @@ the app or prompt the user for you. What a host app can do is:
    read, for example), relaunching will not fix it. Count failures across
    launches and, after a few, show a screen that tells the user to contact
    support, rather than asking them to relaunch again.
+4. Treat `errorPhase === "rootkey-missing"` as permanent from the first
+   time you see it. The app's data is on the device but the key that
+   unlocks it is not, which happens when data is restored from a backup or
+   copied from another device. Relaunching never fixes it and the existing
+   projects cannot be opened. Tell the user so; the only way forward on
+   that device is to clear the app's data (on iOS, delete and reinstall the
+   app), which starts again as a new device.
 
 How it plays out differs by platform:
 

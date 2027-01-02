@@ -20,6 +20,9 @@ and `ios/RootKeyStore.swift` (storage), the two `NodeJSService` files
 - **Never generate a root key when one exists but cannot be read.** Every
   read failure throws. Generation happens only when the store reports that
   no root key exists.
+- **Never generate a root key when the backend's data exists.** Data with
+  no key means the key was lost, and the boot fails with phase
+  `rootkey-missing`. See "When the root key is missing".
 - **Never delete the legacy `expo-secure-store` entry** on Android. It is
   the only on-device copy if the module's own store is lost or corrupted.
 - **The master key is a disposable cache.** Any problem with it is logged
@@ -78,10 +81,9 @@ Application Support are included in device backups by default. Keychain
 items also survive uninstalling the app, so a reinstall reads the same
 root key.
 
-If the key store is missing but the backend's data is present (for example
-after a restore), the store cannot tell this from a first install. It
-generates a new root key, and the device comes up with a new identity that
-cannot decrypt the projects already on disk.
+So a restore, or a transfer to a new device, can bring back the backend's
+data without the root key that unlocks it. The store treats that as an
+error; see "When the root key is missing".
 
 ## Loading the root key
 
@@ -96,7 +98,8 @@ On Android, `RootKeyStore.loadOrInitialize()` tries three sources in order:
 2. **The legacy `expo-secure-store` entry**, if there is no envelope. The key
    is decoded, re-wrapped and written to the module's store (see "Migrating
    from expo-secure-store").
-3. **Generate** 16 bytes from `SecureRandom`, only when both are absent.
+3. **Generate** 16 bytes from `SecureRandom`, only when both are absent and
+   the backend has no data.
 
 If the envelope exists but cannot be decrypted (for example because some
 manufacturers wipe the keystore on a credential reset), the store tries the
@@ -108,14 +111,43 @@ On Android every root key write uses `commit()` rather than `apply()`, so the
 write is on disk before boot continues, then reads the envelope back and
 compares bytes before returning.
 
-On iOS, `loadOrInitialize()` generates a key only on `errSecItemNotFound`.
+On iOS, `loadOrInitialize()` generates a key only on `errSecItemNotFound`,
+and only when the backend has no data.
 A device that has not been unlocked since reboot returns
 `errSecInteractionNotAllowed`, which throws, as does any other Keychain
 error or a value of the wrong length.
 
-A root key failure on either platform sets the state to `ERROR` with phase
-`rootkey` and sends an `error-native` frame to the backend, which treats it
-as fatal: it broadcasts an `error` frame and exits.
+A root key failure on either platform sets the state to `ERROR` and sends
+an `error-native` frame to the backend, which treats it as fatal: it
+broadcasts an `error` frame and exits. The phase is `rootkey-missing` for
+the case below and `rootkey` for every other failure.
+
+### When the root key is missing
+
+Before generating, the store looks in the backend's database directory,
+`sqlite-dbs` inside the data directory native passes to the backend. If
+that directory has any entry and no root key was found (on Android, in
+neither the module's store nor the legacy one), `loadOrInitialize()` throws
+instead of generating: `RootKeyMissingException` on Android,
+`RootKeyError.missingWithBackendData` on iOS. Nothing is written, so every
+later boot fails the same way.
+
+The check cannot fail a real first launch. The backend creates `sqlite-dbs`
+only after it has received the root key on the `init` frame, and native
+sends that frame only after the key is stored and read back. So a process
+killed at any point during first launch leaves either no key and no
+databases (the next boot generates), or a stored key (the next boot loads
+it). An empty `sqlite-dbs` directory counts as no data.
+
+The module has no way to recover from this state. The databases are
+encrypted under keys derived from the lost root key, so the projects in
+them cannot be opened by any key the device can produce. The host app can
+only tell the user, and the only way to use the app on that device again is
+to clear the app's data (on iOS, delete and reinstall) and start as a new
+device.
+
+The name `sqlite-dbs` is duplicated from `backend/lib/create-comapeo.js` in
+both stores; the three must stay the same.
 
 ### The init frame
 
@@ -280,8 +312,9 @@ and logs pick them up easily. See [DECISIONS.md](./DECISIONS.md).
 ## Tests
 
 `android/src/androidTest/.../RootKeyStoreTest.kt` runs the store against a
-real Android Keystore, including legacy migration, recovery and the cache.
-`ios/Tests/RootKeyStoreTests.swift` covers the iOS store, mainly the cache.
+real Android Keystore, including legacy migration, recovery, the cache and
+the missing-key check. `ios/Tests/RootKeyStoreTests.swift` covers the iOS
+store: the cache and the missing-key check.
 `MasterKeyFrameTest.kt`, `ios/Tests/NodeJSServiceTests.swift` and the
 backend's `parse-init`, `master-key-frame` and `create-key-manager` tests
 cover the frames; `master-key-frame.test.mjs` pins the outbound encoding

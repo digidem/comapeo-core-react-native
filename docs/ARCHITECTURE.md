@@ -291,6 +291,7 @@ files are authoritative.
 | `listen-control`, `init`, `construct`, `boot` | backend | A boot step failed: opening the control socket; a bad `init` frame; building the key manager, the manager or the RPC socket; anything else during boot. |
 | `runtime` | backend | An uncaught exception or unhandled promise rejection. |
 | `rootkey` | native | The root key could not be loaded. |
+| `rootkey-missing` | native | There is no root key but the backend's databases exist, for example after a restore from backup. Relaunching does not fix it. See [KEY-STORAGE.md](./KEY-STORAGE.md#when-the-root-key-is-missing). |
 | `starting-timeout` | native | No `ready` within 30 s. |
 | `extract-assets`, `node-runtime` | native | The bundle could not be copied (Android), or Node could not be started. |
 | `shutdown-timeout` | native, iOS | Node did not exit within the stop timeout. |
