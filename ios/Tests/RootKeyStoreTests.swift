@@ -3,15 +3,15 @@ import XCTest
 
 @testable import ComapeoCore
 
-/// Master-key cache matrix (docs/KEY-STORAGE.md, "The master-key cache"). Runs against
-/// the host keychain — generic-password items work on macOS, so these need no
-/// simulator. The rootkey's own on-device semantics stay covered by the
-/// integration app's `RootKeyStoreTests`.
+/// The master-key cache (docs/KEY-STORAGE.md, "The master-key cache") and the
+/// missing-key check. Runs against the host keychain — generic-password items
+/// work on macOS, so these need no simulator. The integration app's
+/// `RootKeyStoreTests` covers the stored rootkey on the simulator's Keychain.
 ///
 /// Each test uses a unique `service` so concurrent runs don't see one
 /// another's items, and `tearDown` removes both accounts even when a test
 /// fails mid-way.
-final class RootKeyStoreMasterKeyTests: XCTestCase {
+final class RootKeyStoreTests: XCTestCase {
     private var service: String = ""
     private var dataDirectory: String = ""
     private let masterKey = Data((0..<32).map { UInt8($0) })

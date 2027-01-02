@@ -48,17 +48,10 @@ final class NodeJSServiceTests: XCTestCase {
         return try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
     }
 
-    func testStorageDirIsExcludedFromBackup() throws {
+    /// The flag is lost with the directory, so a launch must set it on a
+    /// directory it did not create.
+    func testExistingStorageDirIsExcludedFromBackup() throws {
         let storageDir = (testDir as NSString).appendingPathComponent("private-storage")
-        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
-        XCTAssertTrue(try isExcludedFromBackup(storageDir))
-    }
-
-    /// Deleting the directory loses the flag; the next launch must set it again.
-    func testExclusionIsReappliedWhenStorageDirIsRecreated() throws {
-        let storageDir = (testDir as NSString).appendingPathComponent("private-storage")
-        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
-        try FileManager.default.removeItem(atPath: storageDir)
         try FileManager.default.createDirectory(atPath: storageDir, withIntermediateDirectories: true)
         XCTAssertFalse(try isExcludedFromBackup(storageDir))
 
