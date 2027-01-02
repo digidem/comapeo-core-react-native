@@ -3,7 +3,7 @@ package com.comapeo.core
 /**
  * Tag keys for Sentry events. Centralised so a typo can't silently route an
  * event to the wrong dashboard column. Values are documented in
- * `docs/ARCHITECTURE.md`.
+ * `docs/SENTRY.md`.
  *
  * `proc` reflects the OS process, not a logical layer: iOS is always `main`;
  * Android is `main` for RN/native in the host UI process and `fgs` for code
@@ -34,7 +34,7 @@ object SentryTags {
     const val BOOT_KIND = "boot.kind"
 
     // Historical-exit-reason events (ExitReasonsCollector). Taxonomy in
-    // docs/sentry-integration.md.
+    // docs/SENTRY.md, "App-exit telemetry".
     const val EXIT_REASON = "exit.reason"
     const val EXIT_PROCESS_STATE = "exit.process_state"
     const val EXIT_SIGNAL = "exit.signal"
@@ -48,6 +48,12 @@ object SentryTags {
     const val UPTIME_BUCKET = "uptime_bucket"
     /** Boot-time scope tag on pre-API-30 devices (exit reasons unavailable). */
     const val EXIT_REASONS_SUPPORTED = "exitReasons.supported"
+
+    // Shared metric attributes injected by SentryMetricEmit. Spelling must
+    // match `deviceTags()` in backend/lib/metrics.js.
+    const val PLATFORM = "platform"
+    const val DEVICE_CLASS = "device_class"
+    const val OS_MAJOR = "os_major"
 
     // proc values
     const val PROC_MAIN = "main"

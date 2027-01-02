@@ -34,7 +34,7 @@ data class RootKeyResult(val key: ByteArray, val generated: Boolean)
  *
  * Also holds the master-key cache ([loadMasterKey] / [storeMasterKey]) — same
  * prefs file, same wrapper key, but pure-cache semantics: derivable, disposable,
- * never fatal (docs/master-key-cache-plan.md §5).
+ * never fatal (docs/KEY-STORAGE.md, "The master-key cache").
  *
  * Logging is restricted to state strings; rootkey, master key, ciphertext, and
  * wrapper key are never logged.
@@ -50,7 +50,8 @@ class RootKeyStore(private val context: Context) {
          * - [WRAPPER_KEY_ALIAS]: wrapper-key params (algorithm, size, auth flags) change
          *   in a way that invalidates existing ciphertext.
          * - [PREFS_KEY]: v1 and v2 envelopes need to coexist on the same install (e.g.
-         *   a transitional re-wrap migration; see docs/root-key-storage-and-migration-plan.md §2.1).
+         *   a transitional re-wrap migration; see docs/KEY-STORAGE.md,
+         *   "Changing the storage format").
          * - [ENVELOPE_VERSION]: the envelope JSON shape changes (fields added/removed/renamed).
          */
         const val WRAPPER_KEY_ALIAS = "comapeo-rootkey-wrapper-v1"
@@ -213,7 +214,8 @@ class RootKeyStore(private val context: Context) {
     }
 
     /**
-     * Native-store read with the §7 recovery hatch: if a native blob is present
+     * Native-store read with the legacy-fallback recovery hatch (docs/KEY-STORAGE.md,
+     * "Loading the root key"): if a native blob is present
      * but fails to decrypt, fall back to the legacy store before giving up rather
      * than surfacing the error immediately. A present-but-corrupt native blob with
      * a recoverable legacy entry is itself recoverable; we only surface the native
@@ -234,7 +236,7 @@ class RootKeyStore(private val context: Context) {
             if (recovered != null) {
                 // Capture the native failure (with its stack, so a permanent keystore wipe is
                 // distinguishable from a transient glitch) even though we recovered — monitoring
-                // this rate tells us how often the §2.1 recovery hatch actually fires.
+                // this rate tells us how often the legacy recovery hatch actually fires.
                 logException(
                     SentryCategories.BOOT,
                     e,
@@ -262,7 +264,7 @@ class RootKeyStore(private val context: Context) {
      * `expo-secure-store`, re-wrap under our wrapper key, and persist. Returns the
      * 16 bytes, or `null` if there is no legacy entry (true first install). Never
      * touches the legacy entry — it stays in place as the only on-device recovery
-     * hatch (see docs/root-key-storage-and-migration-plan.md §2.1).
+     * hatch (see docs/KEY-STORAGE.md, "Migrating from expo-secure-store").
      */
     private fun migrateFromLegacy(): ByteArray? {
         val legacyKey = LegacyRootKeyDecoder(context).decode() ?: return null
@@ -348,7 +350,7 @@ class RootKeyStore(private val context: Context) {
         // keystore alias but no envelope if the process is killed mid-write. Raw editor
         // so we can observe commit()'s Boolean and surface persistence failures.
         // The master-key cache is derived from this rootkey, so it is dropped in the
-        // same commit — §5.3's invariant lives here so no rootkey write can skip it.
+        // same commit — the invalidation rule lives here so no rootkey write can skip it.
         @Suppress("ApplySharedPref")
         val written = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()

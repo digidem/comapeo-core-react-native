@@ -12,7 +12,7 @@ enum SentryTags {
     static let timeout = "timeout"
 
     // `comapeo.app.exit` metric attributes from MetricKit's MXAppExitMetric
-    // (AppExitMetricsCollector). Taxonomy in docs/sentry-integration.md.
+    // (AppExitMetricsCollector). Taxonomy in docs/SENTRY.md, "App-exit telemetry".
     static let exitCohort = "exit.cohort"
     static let exitBucket = "exit.bucket"
     static let exitIntentional = "exit.intentional"
@@ -20,6 +20,12 @@ enum SentryTags {
     /// `error` / `warning` / `info` — kill-class severity as a queryable
     /// attribute (metrics have no event level).
     static let exitSeverity = "exit.severity"
+
+    // Shared metric attributes injected by SentryNativeBridge.countMetric.
+    // Spelling must match `deviceTags()` in backend/lib/metrics.js.
+    static let platform = "platform"
+    static let deviceClass = "device_class"
+    static let osMajor = "os_major"
 
     // proc values — iOS is single-process, so always "main"
     static let procMain = "main"

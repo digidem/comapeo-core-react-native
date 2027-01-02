@@ -18,11 +18,6 @@ permissions:
 
 env:
   NODEJS_MOBILE_VERSION: v24.19.0-2
-  # NDK the generated example app builds against. Sourced from React Native's
-  # node_modules/react-native/gradle/libs.versions.toml (Expo's default); keep
-  # in sync on RN bumps. We install it explicitly (with retry) so Gradle never
-  # auto-downloads it mid-build, where a corrupt sdkmanager zip would fail hard.
-  NDK_VERSION: 27.1.12297006
 
 jobs:
   # Defer the slow instrumented suite to the merge queue: skip it on a plain PR
@@ -47,7 +42,7 @@ jobs:
         with:
           node-version-file: package.json
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -55,18 +50,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-libnode
-        uses: actions/cache@v6
-        with:
-          path: android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches.
-          key: nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-android-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
       - name: Download nodejs-mobile binaries
-        if: steps.cache-libnode.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -81,12 +65,12 @@ jobs:
         run: cd apps/integration && npx expo prebuild --platform android --no-install
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Run JVM unit tests
         run: |
           cd apps/integration/android
-          ./gradlew :comapeo-core-react-native:testDebugUnitTest --no-daemon
+          ../../../scripts/gradlew-retry-sdk-install.sh :comapeo-core-react-native:testDebugUnitTest --no-daemon
 
       - name: Upload test results
         if: always()
@@ -112,22 +96,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
-        with:
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          tool-cache: false
-          swap-storage: false
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
@@ -135,66 +108,13 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - name: Clean up unused SDK components
-        run: |
-          # Remove pre-installed NDKs (~1-2GB each) — Gradle auto-installs what it needs
-          rm -rf "$ANDROID_HOME/ndk"
-          # Remove unused platform versions
-          for dir in "$ANDROID_HOME/platforms"/*/; do
-            plat=$(basename "$dir")
-            case "$plat" in
-              android-34|android-30) ;; # keep what we need
-              *) echo "Removing unused platform $plat"; rm -rf "$dir" ;;
-            esac
-          done
-          echo "=== Disk space after cleanup ==="
-          df -h /
-
-      # Cache + retry the one NDK the build needs. A cache hit skips the download
-      # entirely; on a miss we install it ourselves with retries so a corrupt
-      # sdkmanager zip ("Error on ZipFile unknown archive") no longer fails the
-      # job — previously Gradle auto-installed it mid-build with no retry.
-      - name: Cache Android NDK
-        id: cache-ndk
-        uses: actions/cache@v6
-        with:
-          # ANDROID_HOME on GitHub-hosted ubuntu runners; the install step below
-          # uses $ANDROID_HOME directly, which resolves to the same location.
-          path: /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
-          key: android-ndk-${{ env.NDK_VERSION }}
-
-      - name: Install Android NDK (retry on corrupt download)
-        if: steps.cache-ndk.outputs.cache-hit != 'true'
-        run: |
-          for attempt in 1 2 3; do
-            if yes | sdkmanager "ndk;${NDK_VERSION}"; then
-              exit 0
-            fi
-            echo "::warning::NDK install attempt ${attempt} failed; purging partial download and retrying"
-            rm -rf "${ANDROID_HOME}/ndk/${NDK_VERSION}"
-            sleep 10
-          done
-          echo "::error::NDK ${NDK_VERSION} install failed after 3 attempts"
-          exit 1
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-libnode
-        uses: actions/cache@v6
-        with:
-          path: android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches.
-          key: nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-android-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
       - name: Download nodejs-mobile binaries
-        if: steps.cache-libnode.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -212,12 +132,12 @@ jobs:
         run: cd apps/integration && npx expo prebuild --platform android --no-install
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@9c971963bec38e04b3d30dcc455b5382be2fdbfb # v6.3.0
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Build test APKs
         run: |
           cd apps/integration/android
-          ./gradlew :comapeo-core-react-native:assembleDebugAndroidTest :app:assembleDebugAndroidTest --no-daemon -PreactNativeArchitectures=x86_64
+          ../../../scripts/gradlew-retry-sdk-install.sh :comapeo-core-react-native:assembleDebugAndroidTest :app:assembleDebugAndroidTest --no-daemon -PreactNativeArchitectures=x86_64
 
       # Snapshot caching was tried but is not portable across GitHub
       # runner machines on this google_atd image: restored snapshots
@@ -244,6 +164,12 @@ jobs:
             # -i prints per-test STARTED/PASSED/FAILED so a hanging test is
             # identifiable
             cd apps/integration/android && ./gradlew :comapeo-core-react-native:connectedDebugAndroidTest :app:connectedDebugAndroidTest --no-daemon -i -PreactNativeArchitectures=x86_64
+
+      # The runner starts with ~87 GB free and this job uses ~14 GB, so no
+      # disk cleanup runs up front. Watch this if that headroom shrinks.
+      - name: Disk usage at end of job
+        if: always()
+        run: df -h /
 
       - name: Upload test results
         if: always()
