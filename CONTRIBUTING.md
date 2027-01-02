@@ -220,17 +220,22 @@ versions follow the Expo SDK and are updated with `npx expo install --fix`
 during an SDK upgrade.
 
 When one of our own packages is published, its release workflow triggers
-`bump-first-party-deps.yml`, which opens a pull request updating the root and
-`backend/`. To start it by hand:
+`bump-first-party-deps.yml`, which opens a pull request updating the root,
+`backend/` and `apps/e2e`. To start it by hand:
 
 ```bash
 gh workflow run bump-first-party-deps.yml -f package=@comapeo/core
 ```
 
-The workflow does not update `apps/e2e`. The e2e specs import `@comapeo/core`'s
-schema types and helpers, so after a `@comapeo/core` bump, set the same
-version in `apps/e2e/package.json` on the bump branch and run `npm install`
-there. CI rebuilds the backend bundle; no local rebuild is needed.
+`apps/e2e` is included because the e2e specs import `@comapeo/core`'s schema
+types and helpers, so the app must test against the version the backend
+ships. CI rebuilds the backend bundle; no local rebuild is needed. If
+Dependabot opens the `@comapeo/core` bump instead, run the workflow by hand so
+`apps/e2e` follows.
+
+The workflow bumps any of our packages that `apps/e2e` depends on directly.
+Besides `@comapeo/core` that is `@mapeo/mock-data`, whose patches in
+`apps/e2e/patches/` are named for its version: redo them on that bump.
 
 ## Releases
 
