@@ -209,14 +209,14 @@ test("withSpan on a shutdown op records the shutdown phase metric", async () => 
     applicationUsageData: true,
   });
 
-  await withSpan("shutdown.close-servers", async () => {});
+  await withSpan("shutdown.close-manager", async () => {});
   await withSpan("boot.manager-init", async () => {});
 
   const shutdown = rec.distributions.find(
     (d) => d.name === "comapeo.shutdown.phase_duration_ms",
   );
   assert.ok(shutdown, "shutdown phase metric not recorded via withSpan");
-  assert.equal(shutdown.attributes.phase, "close-servers");
+  assert.equal(shutdown.attributes.phase, "close-manager");
   assert.equal(shutdown.unit, "millisecond");
   assert.ok(shutdown.value >= 0);
 

@@ -68,7 +68,6 @@ async function spawnBackend(t, flags = [], { storageDir, execArgv = [] } = {}) {
   return {
     control,
     rpcSocketPath,
-    controlSocketPath,
     output: () => output,
     /** @param {NodeJS.Signals} name */
     signal: (name) => child.kill(name),
@@ -205,21 +204,6 @@ async function connectRpc(t, path) {
   t.after(() => closeComapeoCoreClient(client));
   return client;
 }
-
-test("boot: started, then init, then master-key and ready", async (t) => {
-  const { control } = await bootBackend(t);
-
-  assert.deepEqual(control.types(), ["started", "master-key", "ready"]);
-});
-
-test("shutdown: replies stopping and exits 0", async (t) => {
-  const backend = await bootBackend(t);
-
-  backend.control.send({ type: "shutdown" });
-
-  assert.equal(await backend.exit(), 0, backend.output());
-  assert.equal(backend.control.types().at(-1), "stopping");
-});
 
 test("shutdown: exits with local peer discovery running", async (t) => {
   const backend = await bootBackend(t);

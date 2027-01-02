@@ -4,6 +4,7 @@ import { Buffer } from "node:buffer";
 import { inspect } from "node:util";
 import FramedStream from "framed-stream";
 
+import { CLOSE_FLUSH_TIMEOUT_MS } from "./server-helper.js";
 import { SimpleRpcServer } from "./simple-rpc.js";
 import { SocketMessagePort } from "./message-port.js";
 import * as metrics from "./metrics.js";
@@ -132,30 +133,40 @@ test("broadcast followed by close in the same tick still delivers", async (t) =>
   });
 });
 
-test(
-  "close() resolves when a client has stopped reading",
-  { timeout: 10_000 },
-  async (t) => {
-    let connected = false;
-    const { server, path } = await startServer(t, {
-      hello: () => (connected = true),
-    });
+test("close() resolves when a client has stopped reading", async (t) => {
+  let connected = false;
+  const { server, path } = await startServer(t, {
+    hello: () => (connected = true),
+  });
 
-    // A raw socket with no "data" listener, so this client never reads.
-    const socket = await connectSocket(t, path);
-    const body = Buffer.from(JSON.stringify({ type: "hello" }));
-    const head = Buffer.alloc(4);
-    head.writeUInt32LE(body.length);
-    socket.write(Buffer.concat([head, body]));
-    await waitFor(() => connected, { message: "client connected" });
+  // A raw socket with no "data" listener, so this client never reads.
+  const socket = await connectSocket(t, path);
+  const body = Buffer.from(JSON.stringify({ type: "hello" }));
+  const head = Buffer.alloc(4);
+  head.writeUInt32LE(body.length);
+  socket.write(Buffer.concat([head, body]));
+  await waitFor(() => connected, { message: "client connected" });
 
-    // More than the socket buffers hold, so the frame cannot be flushed.
-    server.broadcast({ type: "big", data: "x".repeat(4 * 1024 * 1024) });
+  // More than the socket buffers hold, so the frame cannot be flushed.
+  server.broadcast({ type: "big", data: "x".repeat(4 * 1024 * 1024) });
 
-    await server.close();
-    assert.equal(server.state, "closed");
-  },
-);
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  const stuck = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("close() is still pending")),
+      3 * CLOSE_FLUSH_TIMEOUT_MS,
+    );
+  });
+  try {
+    await Promise.race([server.close(), stuck]);
+  } finally {
+    clearTimeout(timer);
+    // Lets a close() that is still pending finish, so the file can exit.
+    socket.destroy();
+  }
+  assert.equal(server.state, "closed");
+});
 
 test("an unknown message type is ignored without throwing", async (t) => {
   let called = false;
