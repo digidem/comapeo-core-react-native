@@ -168,6 +168,8 @@ internal class ComapeoPrefs(
         /** 72h in milliseconds — debug mode auto-disables this long after enable. */
         const val DEBUG_MAX_AGE_MS = 72L * 60 * 60 * 1000
 
+        const val SENTRY_FGS_CACHE_DIR = "sentry-fgs"
+
         @JvmStatic
         fun open(context: Context): ComapeoPrefs {
             val sentryConfig = SentryConfig.loadFromManifest(context)
@@ -197,19 +199,12 @@ internal class ComapeoPrefs(
          */
         @JvmStatic
         fun wipeSentryOutbox(context: Context) {
-            wipeSentryOutboxAt(File(context.cacheDir, "sentry"))
-            wipeSentryOutboxAt(File(context.cacheDir, SENTRY_FGS_CACHE_DIR))
-        }
-
-        const val SENTRY_FGS_CACHE_DIR = "sentry-fgs"
-
-        /** Path-taking variant for unit testing — production uses the [Context] overload. */
-        @JvmStatic
-        fun wipeSentryOutboxAt(dir: File) {
-            try {
-                dir.deleteRecursively()
-            } catch (_: Throwable) {
-                // Swallowed — privacy opt-out is best-effort.
+            for (name in listOf("sentry", SENTRY_FGS_CACHE_DIR)) {
+                try {
+                    File(context.cacheDir, name).deleteRecursively()
+                } catch (_: Throwable) {
+                    // Swallowed — privacy opt-out is best-effort.
+                }
             }
         }
     }
