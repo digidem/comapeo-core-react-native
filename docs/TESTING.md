@@ -62,6 +62,16 @@ What each layer is for:
 - **Device e2e** runs the whole stack on real phones; see "The device e2e
   suite".
 
+### The shared protocol fixtures
+
+The control-socket frames have one set of test fixtures, in
+[`test-support/protocol/`](../test-support/protocol/README.md): every frame in
+each direction, and the length-prefixed bytes on the socket. The backend,
+Swift package and JVM unit tests read them. They check what each side sends
+and how it parses what it receives, except on Android, where only parsing is
+checked: the frames Android sends and its framing need a device. Change a
+frame in the fixtures first.
+
 ### The two test apps
 
 Both are Expo apps under `apps/`, and their `ios/` and `android/` folders are
@@ -79,13 +89,6 @@ Jasmine specs in `src/tests/` inside the app against the real backend and shows
 the verdict as `testID`s. Maestro, a tool that drives a mobile UI from YAML
 flows, taps "Run tests" and reads the result. All the assertions run in the
 app.
-
-The control-socket frames are defined once for tests, in
-[`test-support/protocol/`](../test-support/protocol/README.md): JSON fixtures
-of every frame in each direction and of the length-prefixed bytes on the
-socket. The backend tests, the Swift package tests and the JVM unit tests all
-read them, so a frame cannot change shape on one side without a test failing
-on the others. Add or change a frame in the fixtures first.
 
 ## The workflows
 

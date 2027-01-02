@@ -282,8 +282,9 @@ and logs pick them up easily. See [DECISIONS.md](./DECISIONS.md).
 `android/src/androidTest/.../RootKeyStoreTest.kt` runs the store against a
 real Android Keystore, including legacy migration, recovery and the cache.
 `ios/Tests/RootKeyStoreTests.swift` covers the iOS store, mainly the cache.
-`MasterKeyFrameTest.kt`, `ios/Tests/NodeJSServiceTests.swift` and the
-backend's `parse-init`, `master-key-frame` and `create-key-manager` tests
-cover the frames; `master-key-frame.test.mjs` pins the outbound encoding
-against the inbound validator. `maestro/rootkey-persistence.yaml` checks on
-device that the device ID survives an app restart.
+The shared fixtures in [`test-support/protocol/`](../test-support/protocol/README.md)
+cover the `init` and `master-key` frames in all three languages, except that
+the `init` frame Android sends is not compared with them; the backend's
+`create-key-manager` tests cover the derivation.
+`maestro/rootkey-persistence.yaml` checks on device that the device ID
+survives an app restart.

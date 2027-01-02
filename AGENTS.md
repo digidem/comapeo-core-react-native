@@ -29,7 +29,7 @@ Node can start only once per OS process, so a new backend always means a new pro
 ├── ios/            # Swift module and service, Node bridge, Swift package tests (ios/Tests/)
 ├── app.plugin.js   # Expo config plugin
 ├── scripts/        # Build tooling and the local Android test runner
-├── test-support/   # Test cases shared by the src/ and backend/ suites
+├── test-support/   # Test cases shared between suites (src/, backend/, Swift, Kotlin)
 ├── apps/
 │   ├── integration/  # Hosts the compiled native tests (iOS XCTest, Android androidTest); also a dev app
 │   └── e2e/          # End-to-end app: an in-app JS test suite driven by Maestro
