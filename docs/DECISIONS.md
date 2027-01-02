@@ -148,3 +148,28 @@ iOS runs Node in the app process and does not strictly need the handshake,
 but one boot path for both platforms is simpler than two.
 
 **Rejected.** Passing the root key as an argument, tried in a prototype.
+
+## Device data is not backed up or transferred
+
+**Decision.** The backend's data is excluded from cloud backup and
+device-to-device transfer on both platforms, along with the keys. A restored
+or new phone starts as a new device; data reaches it by sync. January 2027.
+
+**Why.** The root key cannot leave the device: on Android its wrapper key is
+bound to the Keystore, on iOS the Keychain item is `ThisDeviceOnly`. The
+databases and project keys are encrypted under keys derived from it, so a
+backup of the data alone restores files no device can open, and the boot
+then fails with `rootkey-missing` on an ordinary phone upgrade. Excluding
+the data leaves that error for abnormal cases. The paths and what each
+backup route carries are in
+[KEY-STORAGE.md](./KEY-STORAGE.md#backups-restores-and-reinstalls).
+
+**Rejected.** Letting the data travel and generating a new root key when
+the old one is missing, which is what happened before: the new identity
+cannot decrypt the project keys, so the data is present but unusable.
+
+**What would change it.** A recovery path in which the user enters their
+root key, encoded as base32 characters, on the new device. The project
+encryption keys are stored encrypted under the root key, so they could then
+be carried in the backup: the exclusion would be narrowed to allow that, and
+`rootkey-missing` would become the point where the app asks for the key.

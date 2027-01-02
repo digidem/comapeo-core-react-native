@@ -23,6 +23,9 @@ and `ios/RootKeyStore.swift` (storage), the two `NodeJSService` files
 - **Never generate a root key when the backend's data exists.** Data with
   no key means the key was lost, and the boot fails with phase
   `rootkey-missing`. See "When the root key is missing".
+- **Never back up or transfer the backend's data.** It cannot be opened
+  without the root key, which stays on the device. A directory the backend
+  writes under the data directory must be added to both Android rules files.
 - **Never delete the legacy `expo-secure-store` entry** on Android. It is
   the only on-device copy if the module's own store is lost or corrupted.
 - **The master key is a disposable cache.** Any problem with it is logged
@@ -67,23 +70,63 @@ flags. The Keychain encrypts the value, so there is no envelope.
 
 ### Backups, restores and reinstalls
 
-On Android the module's manifest sets `dataExtractionRules` (Android 12+)
-and `fullBackupContent` (older) to exclude `comapeo-core.xml` from cloud
-backup and device-to-device transfer. The envelope is useless without the
-wrapper key, which never leaves the device, so the exclusion avoids restoring
-an envelope that cannot be decrypted. The rules do not exclude the backend's
-data directory. A host app that declares its own backup rules gets a
-manifest-merge error; the fix is in the README under
-["Android backup rules"](../README.md#android-backup-rules).
+Neither the keys nor the backend's data are carried by a backup or a
+transfer to another device. A restored or newly set-up phone starts as a new
+device and gets its projects by being invited and syncing. See
+[DECISIONS.md](./DECISIONS.md#device-data-is-not-backed-up-or-transferred).
 
-On iOS the Keychain items are not restored to another device, while files in
-Application Support are included in device backups by default. Keychain
-items also survive uninstalling the app, so a reinstall reads the same
-root key.
+**Android.** The module's manifest sets `dataExtractionRules` (Android 12+,
+with the same list under `cloud-backup` and `device-transfer`) and
+`fullBackupContent` (Android 11 and below). Both exclude:
 
-So a restore, or a transfer to a new device, can bring back the backend's
-data without the root key that unlocks it. The store treats that as an
-error; see "When the root key is missing".
+| Excluded | Why |
+|---|---|
+| `shared_prefs/comapeo-core.xml` | The key envelopes. The wrapper key never leaves the device, so they cannot be decrypted anywhere else. |
+| `shared_prefs/SecureStore.xml` | The `expo-secure-store` file holding the legacy root key. Its Keystore key does not travel either, and a restored entry that cannot be decrypted would fail every boot with phase `rootkey`. |
+| `files/sqlite-dbs` | Databases, including project keys encrypted under the root key. |
+| `files/core-storage` | Hypercore storage for every project, including media. Written under the old device's identity. |
+| `files/maps` | The custom background map. Not tied to the identity, but it can be hundreds of megabytes and the user can import it again. |
+| `files/nodejs-project` | The backend's code, copied out of the APK again whenever it is missing. |
+
+The compile cache and Node's temporary directory are under `cacheDir`, which
+Android never backs up. The module's other preferences files (diagnostics
+settings, background timestamps) are still backed up.
+
+The rules reach a host app through the manifest merger, which copies the two
+attributes onto the app's `<application>`. A host app that declares its own
+rules gets a merge error rather than silently dropping these; the fix is in
+the README under ["Android backup rules"](../README.md#android-backup-rules).
+`android:allowBackup="false"` is not a substitute: on Android 12+ some
+manufacturers still run device-to-device transfer for such apps, and only the
+`device-transfer` rules apply to it.
+
+**iOS.** `NodeJSService` sets `isExcludedFromBackup` on the data directory
+(`Application Support/comapeo`) every time it is constructed, so the flag is
+restored if the directory is ever recreated. The flag covers everything
+under the directory. The compile cache is in `Library/Caches`, which is
+never backed up. What each route carries:
+
+| Route | Backend data | Keychain items |
+|---|---|---|
+| iCloud backup | No | Not usable on another device |
+| Finder or iTunes backup, encrypted or not | No | Restored only onto the device that made the backup |
+| Quick Start direct transfer | Not documented | Not documented |
+
+Apple describes the flag as guidance to the system, not a guarantee, and
+documents neither it nor `ThisDeviceOnly` Keychain items for a direct
+transfer between two phones; developers have reported `ThisDeviceOnly` items
+arriving that way. Treat a direct transfer as able to produce any
+combination until it has been tested on devices.
+
+What the user sees afterwards:
+
+- **Neither key nor data arrives** (the expected case on both platforms): a
+  first launch. The app generates a new root key and is a new device.
+- **The key arrives without the data** (iOS, restoring a backup onto the
+  same phone; also any iOS reinstall, because Keychain items survive
+  uninstalling the app): the same device identity with no projects.
+- **The data arrives without the key**: the boot fails with
+  `rootkey-missing`. See "When the root key is missing".
 
 ## Loading the root key
 
@@ -138,6 +181,11 @@ sends that frame only after the key is stored and read back. So a process
 killed at any point during first launch leaves either no key and no
 databases (the next boot generates), or a stored key (the next boot loads
 it). An empty `sqlite-dbs` directory counts as no data.
+
+Backup and transfer exclude the backend's data so that an ordinary restore
+or phone upgrade does not end here; see "Backups, restores and reinstalls".
+What is left is the abnormal: a key store wiped while the data stayed, or
+data copied onto the device by a route that ignores the exclusions.
 
 The module has no way to recover from this state. The databases are
 encrypted under keys derived from the lost root key, so the projects in
@@ -314,7 +362,9 @@ and logs pick them up easily. See [DECISIONS.md](./DECISIONS.md).
 `android/src/androidTest/.../RootKeyStoreTest.kt` runs the store against a
 real Android Keystore, including legacy migration, recovery, the cache and
 the missing-key check. `ios/Tests/RootKeyStoreTests.swift` covers the iOS
-store: the cache and the missing-key check.
+store: the cache and the missing-key check. `BackupRulesTest.kt` checks that
+the installed manifest points at the module's rules and that every section
+excludes each path; `NodeJSServiceTests.swift` checks the iOS flag.
 `MasterKeyFrameTest.kt`, `ios/Tests/NodeJSServiceTests.swift` and the
 backend's `parse-init`, `master-key-frame` and `create-key-manager` tests
 cover the frames; `master-key-frame.test.mjs` pins the outbound encoding
