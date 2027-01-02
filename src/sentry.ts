@@ -420,7 +420,7 @@ export function initSentry(options: InitSentryOptions = {}): void {
   // The SDK calls beforeSend for error events only; a scope processor also
   // reaches transactions and every other event type.
   globalScope.addEventProcessor((event) => {
-    scrubEvent(event as never);
+    scrubEvent(event);
     return event;
   });
   globalScope.addEventProcessor((event) => {
