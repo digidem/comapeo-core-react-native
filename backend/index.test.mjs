@@ -357,7 +357,8 @@ test("construct: a storage path that is a file is reported as a construct-phase 
 
   const error = await backend.control.frame("error");
   assert.equal(error.phase, "construct", String(error.message));
-  assert.ok(!backend.control.types().includes("ready"));
+  // The key is sent before the build, so a failed build does not lose it.
+  assert.deepEqual(backend.control.types(), ["started", "master-key", "error"]);
   assert.equal(await backend.exit(), 1, backend.output());
 });
 
