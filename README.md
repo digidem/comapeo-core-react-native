@@ -326,10 +326,6 @@ const baseUrl = await comapeoServicesClient.mapServer.getBaseUrl();
 const styleUrl = `${baseUrl}/maps/default/style.json`;
 ```
 
-On iOS the server stops listening while the app is in the background and
-listens again on the same port when it returns. If that port has been taken,
-`getBaseUrl()` returns a new one from then on.
-
 It serves three maps under `/maps/<id>/`:
 
 - `custom`: an offline map (`.smp` file) the app has uploaded to the server.
@@ -338,6 +334,11 @@ It serves three maps under `/maps/<id>/`:
 - `default`: redirects to the custom map if there is one, otherwise to the
   online style set by [`defaultOnlineStyleUrl`](#defaultonlinestyleurl) if it
   can be reached, otherwise to the fallback map.
+
+On iOS the server stops listening while the app is in the background and
+listens again, normally on the same port, when it returns. Call `getBaseUrl()`
+again after returning to the foreground rather than keeping the URL: if the
+port was taken in the meantime it returns a new one.
 
 See the map server's README for uploading and removing the custom map.
 

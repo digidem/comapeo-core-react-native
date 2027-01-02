@@ -87,7 +87,7 @@ connection after the app returned. So `AppLifecycleDelegate` sends a
 `background` frame on `applicationDidEnterBackground` and a `foreground` frame
 on `applicationWillEnterForeground`, and `backend/lib/listener-lifecycle.js`
 closes and reopens the listeners of core's blob and icon server and of the map
-server (both its ports):
+server (its loopback and peer-sharing ports):
 
 - While backgrounded, requests and transfers already in progress carry on.
   Idle keep-alive connections are closed and new connections are refused.

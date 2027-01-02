@@ -580,7 +580,10 @@ that began before it, whole.
   (uncaught exceptions, unhandled rejections, failed boot phases, and
   `error-native` frames from Android) with `phase` and `source` tags, then
   flushes for 100 ms before exiting. A map-server start-up failure is captured
-  without stopping the backend; a rejected cached master key is a warning.
+  without stopping the backend; a rejected cached master key is a warning. On
+  iOS, a listener that moves to a new port after the app returns, or fails to
+  close, is a warning; one that fails to reopen is captured as an error without
+  stopping the backend.
 - **Native**: start-up and shutdown timeouts, root-key load failures, Node
   launch failures, foreground-service start failures and self-termination
   (`NodeJSService.{kt,swift}`, `ComapeoCoreService.kt`, `RootKeyStore.kt`).
