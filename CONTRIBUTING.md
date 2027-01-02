@@ -229,7 +229,13 @@ gh workflow run bump-first-party-deps.yml -f package=@comapeo/core
 
 `apps/e2e` is included because the e2e specs import `@comapeo/core`'s schema
 types and helpers, so the app must test against the version the backend
-ships. CI rebuilds the backend bundle; no local rebuild is needed.
+ships. CI rebuilds the backend bundle; no local rebuild is needed. If
+Dependabot opens the `@comapeo/core` bump instead, run the workflow by hand so
+`apps/e2e` follows.
+
+The workflow bumps any of our packages that `apps/e2e` depends on directly.
+Besides `@comapeo/core` that is `@mapeo/mock-data`, whose patches in
+`apps/e2e/patches/` are named for its version: redo them on that bump.
 
 ## Releases
 

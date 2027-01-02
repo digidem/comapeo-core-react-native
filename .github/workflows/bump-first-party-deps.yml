@@ -2,10 +2,10 @@ name: Bump first-party dep
 
 # Opens a PR bumping one just-published first-party package, triggered by a
 # repository_dispatch from that package's release workflow. Updates wherever the
-# package appears in /, /backend and /apps/e2e: as a direct dep (rewrites the pinned range)
-# or only transitively (refreshes the lockfile). Lockfile-only — CI does the real
-# install. Dependabot (cooldown-exempt, daily) is the fallback if a dispatch is
-# ever missed.
+# package appears in /, /backend and /apps/e2e: as a direct dep (rewrites the
+# pinned range) or only transitively (refreshes the lockfile). Lockfile-only —
+# CI does the real install. Dependabot (cooldown-exempt, daily) is the fallback
+# for / and /backend if a dispatch is ever missed; it does not manage apps/e2e.
 #
 # Opens the PR via the Awana PR bot app, not GITHUB_TOKEN: PRs opened with the
 # default token don't trigger other workflows, so the required checks / merge
@@ -54,8 +54,7 @@ jobs:
       - name: Bump in lockfiles
         run: | #shell
           set -euo pipefail
-          # apps/e2e imports @comapeo/core's types and helpers, so it must test
-          # against the version the backend ships.
+          # apps/e2e must test against the @comapeo/core the backend ships.
           for dir in . backend apps/e2e; do
             ( cd "$dir"
               if npm ls "$PACKAGE" --depth=0 --package-lock-only >/dev/null 2>&1; then

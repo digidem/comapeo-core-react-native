@@ -65,7 +65,7 @@ npm run test:android   # Android tests on a device or emulator
 
 ## Updating `@comapeo/core`
 
-A bump touches three places: the root, `backend/` and `apps/e2e`. A workflow opens the pull request for all three. The steps are in [`CONTRIBUTING.md`](./CONTRIBUTING.md#dependency-updates).
+`@comapeo/core` is pinned in `backend/` and `apps/e2e` (and the root lockfile). A workflow opens the pull request that bumps all three; see [`CONTRIBUTING.md`](./CONTRIBUTING.md#dependency-updates).
 
 ## Bundled skills
 
