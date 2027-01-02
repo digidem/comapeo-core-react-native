@@ -124,7 +124,7 @@ new frame type must be added to both parsers.
 | `stopping` | Node → all | Graceful shutdown has begun. |
 | `error` | Node → all | Fatal error: `phase` and `message`. Node exits about 100 ms later. |
 | `sentry-event`, `sentry-envelope` | Node → all | Backend telemetry for the native Sentry SDK (see [`SENTRY.md`](./SENTRY.md)). |
-| `shutdown` | native → Node | Close everything and let Node exit. |
+| `shutdown` | native → Node | Close everything and let Node exit. Before `ready` it also stops the boot, so `ready` is never sent. Ignored after an `error` or an earlier `shutdown`. |
 | `error-native` | native → Node | Native has failed (root key, startup timeout). Node re-sends it as `error` and exits. |
 
 On Android two clients connect: the service, which sends `init` and
@@ -417,6 +417,8 @@ Every wait in the lifecycle is bounded by one of these.
 | Android shutdown in `onDestroy` | 10 s | Process killed without waiting further |
 | iOS `stop(timeout:)` | 5 s from `applicationWillTerminate` (default 10 s) | `ERROR` with phase `shutdown-timeout` |
 | Backend `handleFatal` | 100 ms | `process.exit(1)` |
+| Backend shutdown, flush of each socket server (`CLOSE_FLUSH_TIMEOUT_MS`) | 1 s for the RPC socket; 1 s to drain then 1 s to close for the control socket | Connections still open are destroyed; frames not yet sent to them are lost |
+| Backend shutdown, Sentry flush | 500 ms | The control socket closes anyway |
 | RPC call, `RPC_TIMEOUT_MS` in `src/ComapeoCoreModule.ts` | 30 s from the call, so calls made during a cold start can wait for the boot; none for `$member.invite`, which waits for the invitee | The call rejects with `RPC_TIMEOUT` |
 
 Two waits have no timer of their own and rely on the ones above:
@@ -426,7 +428,8 @@ Two waits have no timer of their own and rely on the ones above:
 - After `shutdown`, the backend closes its servers and the manager but does
   not call `process.exit()`. Node returns only when nothing is left on its
   event loop, so anything still open holds the thread until the native stop
-  timeout.
+  timeout. Known case: a plain TCP connection held open on the discovery port
+  ([comapeo-core#1428](https://github.com/digidem/comapeo-core/pull/1428)).
 
 ## Telemetry
 

@@ -330,8 +330,8 @@ function sendMasterKeyFrame(keyManager) {
 
         // Start the MapeoManager's Fastify so its blob/icon server is
         // reachable. `$blobs.getUrl()` / `$icons.getUrl()` await the server's
-        // address (5s timeout, else AbortError). Non-fatal: surface listen
-        // failures to getUrl() callers only.
+        // address (5s timeout, else AbortError). A failed listen is
+        // reported but not fatal.
         fastify.listen({ host: "127.0.0.1", port: 0 }).catch((err) => {
           console.error("Blob/icon server failed to listen", err);
           sentry.captureFatal(
