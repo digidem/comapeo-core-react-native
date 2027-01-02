@@ -225,6 +225,24 @@ test("shutdown: exits with local peer discovery running", async (t) => {
   assert.equal(await backend.exit(), 0, backend.output());
 });
 
+test("shutdown: a step that fails does not skip the rest", async (t) => {
+  const backend = await bootBackend(t);
+  const client = await connectRpc(t, backend.rpcSocketPath);
+  const { port } = await client.startLocalPeerDiscoveryServer();
+  // A connection core cannot force-close, so its discovery stop rejects.
+  const raw = net.connect(port, "127.0.0.1");
+  raw.on("error", () => {});
+  t.after(() => raw.destroy());
+  await new Promise((resolve) => raw.once("connect", resolve));
+
+  backend.control.send({ type: "shutdown" });
+
+  await backend.control.closed();
+  assert.ok(!backend.control.types().includes("error"), backend.output());
+  raw.destroy();
+  assert.equal(await backend.exit(), 0, backend.output());
+});
+
 test("shutdown: sent straight after init stops the boot", async (t) => {
   const backend = await spawnBackend(t);
   await backend.control.frame("started");
