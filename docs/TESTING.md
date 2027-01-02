@@ -15,15 +15,13 @@ In short:
 - The device e2e needs paid-service credentials. Dependabot and fork pull
   requests do not get them until a maintainer has reviewed the diff and added
   the `safe-to-test` label.
-- The backend's own unit tests (`backend/lib/**/*.test.mjs`) are not run by CI.
-  Run them yourself when you change `backend/`.
 
 ## The test layers
 
 | Layer | Tests live in | CI check | Runs in CI |
 |---|---|---|---|
 | Lint, JS unit, script tests | `src/__tests__/`, `scripts/lib/*.test.mjs` | `Lint & Unit Tests` | every PR |
-| Backend unit | `backend/lib/**/*.test.mjs` | none | not run |
+| Backend unit | `backend/lib/**/*.test.mjs` | `Lint & Unit Tests` | every PR |
 | Swift package | `ios/Tests/` | `Swift Package Tests (macOS)` | every PR |
 | JVM unit | `android/src/test/` | `JVM Unit Tests` | every PR |
 | Android instrumented | `android/src/androidTest/`, `apps/integration/tests/android/` | `Instrumented Tests (30)` | heavy |
@@ -146,9 +144,8 @@ only if all of them pass (the `ALLGREEN` strategy), and a check that has not
 reported within 60 minutes counts as failed. The settings live in the `main`
 branch ruleset on GitHub, not in the repo.
 
-The required checks are the seven in the layer table, every one except the
-backend unit tests. `Lint conventional title` (from `pr-title.yml`) is not
-required.
+The required checks are the seven named in the layer table.
+`Lint conventional title` (from `pr-title.yml`) is not required.
 
 Three rules shape the workflows:
 
@@ -323,8 +320,7 @@ of trial minutes will block the merge queue until Device Farm is funded.
 
 ## What CI does not cover
 
-- The backend unit tests. No workflow runs `npm run backend:test`, and the
-  backend's type check (`npm --prefix backend run types`) is not run either.
+- The backend's type check (`npm --prefix backend run types`).
 - Android below 9. API 24 (Android 7.0) is the oldest supported version, but
   the emulator runs API 30, BrowserStack starts at Android 11, and the oldest
   phone in Device Farm's `low-end` set runs Android 9.
