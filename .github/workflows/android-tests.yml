@@ -50,18 +50,7 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-libnode
-        uses: actions/cache@v6
-        with:
-          path: android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches.
-          key: nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-android-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
       - name: Download nodejs-mobile binaries
-        if: steps.cache-libnode.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -107,17 +96,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Free disk space
-        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
-        with:
-          android: false
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          tool-cache: false
-          swap-storage: false
-
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
@@ -130,31 +108,13 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      # Frees several GB; Gradle downloads the NDK the build needs.
-      - name: Remove pre-installed NDKs
-        run: |
-          rm -rf "$ANDROID_HOME/ndk"
-          echo "=== Disk space after cleanup ==="
-          df -h /
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-libnode
-        uses: actions/cache@v6
-        with:
-          path: android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches.
-          key: nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-android-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
       - name: Download nodejs-mobile binaries
-        if: steps.cache-libnode.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -205,6 +165,8 @@ jobs:
             # identifiable
             cd apps/integration/android && ./gradlew :comapeo-core-react-native:connectedDebugAndroidTest :app:connectedDebugAndroidTest --no-daemon -i -PreactNativeArchitectures=x86_64
 
+      # The runner starts with ~87 GB free and this job uses ~14 GB, so no
+      # disk cleanup runs up front. Watch this if that headroom shrinks.
       - name: Disk usage at end of job
         if: always()
         run: df -h /

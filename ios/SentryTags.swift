@@ -12,7 +12,7 @@ enum SentryTags {
     static let timeout = "timeout"
 
     // `comapeo.app.exit` metric attributes from MetricKit's MXAppExitMetric
-    // (AppExitMetricsCollector). Taxonomy in docs/sentry-integration.md.
+    // (AppExitMetricsCollector). Taxonomy in docs/SENTRY.md, "App-exit telemetry".
     static let exitCohort = "exit.cohort"
     static let exitBucket = "exit.bucket"
     static let exitIntentional = "exit.intentional"

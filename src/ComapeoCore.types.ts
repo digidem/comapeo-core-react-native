@@ -111,7 +111,7 @@ export type NotificationPermissionResponse = {
 /**
  * Wording for the Android foreground-service notification (the ongoing
  * "running in the background" notification; see
- * `docs/ForegroundService.md`). Both fields are optional: an omitted or
+ * README "Notification wording"). Both fields are optional: an omitted or
  * blank field falls back to the module's own default for that field. The
  * notification channel's name and description, shown in system Settings,
  * follow the phone's system language and are owned by the module.
