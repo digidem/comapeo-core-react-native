@@ -13,7 +13,7 @@ import java.io.File
 
 /**
  * A native metric from the app process, where `@sentry/react-native` starts
- * sentry-android and the module can only add its scrub afterwards.
+ * sentry-android without the module's scrub.
  */
 @RunWith(AndroidJUnit4::class)
 class SentryAppProcessMetricTest {
@@ -31,7 +31,6 @@ class SentryAppProcessMetricTest {
         SentryAndroid.init(context) { options -> options.dsn = "https://key@localhost/1" }
         val sent = SentEnvelopes()
 
-        SentryMetricScrub.install(Sentry.getCurrentScopes().options)
         SentryMetricEmit.count(ExitReasonsCollector.METRIC_NAME, mapOf(SentryTags.EXIT_REASON to "anr"))
         Sentry.flush(2_000)
 

@@ -8,6 +8,7 @@ import io.sentry.protocol.SentryId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -121,5 +122,15 @@ class SentryMetricScrubTest {
 
         val sent = options.metrics.beforeSend!!.execute(metric("comapeo.x"), io.sentry.Hint())
         assertEquals(mapOf("host" to "kept"), values(sent))
+    }
+
+    @Test
+    fun installingAgainLeavesTheHookAsItIs() {
+        val options = SentryOptions()
+        SentryMetricScrub.install(options)
+        val installed = options.metrics.beforeSend
+        SentryMetricScrub.install(options)
+
+        assertSame(installed, options.metrics.beforeSend)
     }
 }

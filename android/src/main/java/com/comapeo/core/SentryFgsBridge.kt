@@ -136,7 +136,6 @@ object SentryFgsBridge {
             NormalizeDeviceFamily.normalize(transaction)
             tier.process(transaction)
         }
-        SentryMetricScrub.install(options)
     }
 
     /** Level values: `info` / `warning` / `error` / `fatal` / `debug`. Unknown → `info`. */

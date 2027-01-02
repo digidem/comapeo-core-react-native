@@ -54,12 +54,19 @@ internal object SentryMetricScrub {
         return false
     }
 
-    /** Adds [scrub] as the last step of the SDK's metric `beforeSend`, after any hook already set. */
+    /** Makes [scrub] the last step of the SDK's metric `beforeSend`, after any hook already set. Idempotent. */
     fun install(options: SentryOptions) {
-        val previous = options.metrics.beforeSend
-        options.metrics.setBeforeSend { metric, hint ->
+        val current = options.metrics.beforeSend
+        if (current is ScrubLast) return
+        options.metrics.beforeSend = ScrubLast(current)
+    }
+
+    private class ScrubLast(
+        private val previous: SentryOptions.Metrics.BeforeSendMetricCallback?,
+    ) : SentryOptions.Metrics.BeforeSendMetricCallback {
+        override fun execute(metric: SentryMetricsEvent, hint: Hint): SentryMetricsEvent? {
             val kept = if (previous == null) metric else previous.execute(metric, hint)
-            kept?.let(::scrub)
+            return kept?.let(::scrub)
         }
     }
 

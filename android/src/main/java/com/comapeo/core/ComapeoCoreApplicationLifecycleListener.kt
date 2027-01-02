@@ -50,13 +50,6 @@ class ComapeoCoreApplicationLifecycleListener : ApplicationLifecycleListener {
                 log("[${SentryCategories.EXIT}] main: Sentry never initialised, leaving exit records pending")
                 return@launch
             }
-            // @sentry/react-native starts this process's SDK, so the scrub can only be added once it is up.
-            try {
-                SentryMetricScrub.install(Sentry.getCurrentScopes().options)
-            } catch (t: Throwable) {
-                log("[${SentryCategories.EXIT}] main: metric scrub install threw, leaving exit records pending: $t")
-                return@launch
-            }
             ExitReasonsCollector.collectAndReport(
                 context = application,
                 processName = application.packageName,
