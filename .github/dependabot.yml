@@ -38,9 +38,9 @@ updates:
           - minor
           - patch
     ignore:
-      # Majors are done by hand. We target Node 18 to match nodejs-mobile, so
-      # several deps can't move to their latest major (e.g. @types/node stays
-      # on 18.x); and a batched major PR we're not ready for is just noise.
+      # Majors are done by hand. We target Node 24 to match nodejs-mobile, so
+      # some deps can't move to their latest major (e.g. @types/node stays on
+      # 24.x); and a batched major PR we're not ready for is just noise.
       # Security updates still come through regardless of this rule.
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
@@ -50,6 +50,16 @@ updates:
       - dependency-name: "react-native"
         update-types: ["version-update:semver-minor"]
       - dependency-name: "expo"
+        update-types: ["version-update:semver-minor"]
+      # A 0.x minor is a breaking release. 0.300 and later need
+      # @opentelemetry/api 1.10, which Sentry v10's peer range forbids, so the
+      # backend install fails. Drop this when #241 removes OpenTelemetry.
+      - dependency-name: "@opentelemetry/instrumentation"
+        update-types: ["version-update:semver-minor"]
+      # The iOS podspec pins the sentry-cocoa release that one
+      # @sentry/react-native version ships, and `prepare` fails when they
+      # differ. Drop this when #322 removes the pin.
+      - dependency-name: "@sentry/react-native"
         update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: github-actions
