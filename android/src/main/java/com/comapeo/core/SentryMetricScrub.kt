@@ -1,6 +1,9 @@
 package com.comapeo.core
 
+import io.sentry.SentryAttributeType
+import io.sentry.SentryLogEventAttributeValue
 import io.sentry.SentryMetricsEvent
+import io.sentry.SentryOptions
 
 /**
  * Forbidden-name/value gate for metrics emitted through the native SDK,
@@ -50,8 +53,17 @@ internal object SentryMetricScrub {
         return false
     }
 
-    /** For `metrics.beforeSend`. Strips forbidden attribute names instead of dropping,
-     *  because the SDK itself puts `device.model` and `os.version` on every metric. */
+    /** Adds [scrub] as the last step of the SDK's metric `beforeSend`, after any hook already set. */
+    fun install(options: SentryOptions) {
+        val previous = options.metrics.beforeSend
+        options.metrics.setBeforeSend { metric, hint ->
+            val kept = if (previous == null) metric else previous.execute(metric, hint)
+            kept?.let(::scrub)
+        }
+    }
+
+    /** Strips forbidden attribute names instead of dropping the metric,
+     *  because the SDK itself puts `device.model` and `os.version` on every one. */
     fun scrub(metric: SentryMetricsEvent): SentryMetricsEvent? {
         if (metric.name in FORBIDDEN_METRIC_TAG_NAMES) return null
         val kept = metric.attributes?.filterKeys { it !in FORBIDDEN_METRIC_TAG_NAMES }
@@ -61,6 +73,15 @@ internal object SentryMetricScrub {
             if (FORBIDDEN_METRIC_VALUE_PATTERNS.any { it.containsMatchIn(value) }) return null
         }
         metric.attributes = kept
+        // The SDK sets it to the first word of the model, often the whole model name.
+        if (FAMILY_ATTRIBUTE in kept) {
+            metric.setAttribute(
+                FAMILY_ATTRIBUTE,
+                SentryLogEventAttributeValue(SentryAttributeType.STRING, "Android"),
+            )
+        }
         return metric
     }
+
+    private const val FAMILY_ATTRIBUTE = "device.family"
 }

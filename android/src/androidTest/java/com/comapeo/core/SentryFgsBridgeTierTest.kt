@@ -4,21 +4,16 @@ import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.sentry.Sentry
-import io.sentry.SentryEnvelope
-import io.sentry.SentryEnvelopeItem
 import io.sentry.SentryItemType
 import io.sentry.protocol.Contexts
-import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * What the foreground service's Sentry actually puts on the wire at the
@@ -29,7 +24,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(AndroidJUnit4::class)
 class SentryFgsBridgeTierTest {
 
-    private val envelopes = CopyOnWriteArrayList<SentryEnvelope>()
+    private lateinit var sent: SentEnvelopes
 
     @Before
     fun setUp() {
@@ -41,7 +36,7 @@ class SentryFgsBridgeTierTest {
             SentryConfig(dsn = "https://key@localhost/1", environment = "test", release = "0.0.0+test"),
             applicationUsageData = false,
         )
-        Sentry.getCurrentScopes().options.setBeforeEnvelopeCallback { envelope, _ -> envelopes.add(envelope) }
+        sent = SentEnvelopes()
     }
 
     @After
@@ -54,7 +49,7 @@ class SentryFgsBridgeTierTest {
     fun warningCarriesOnlyTheDiagnosticTierContexts() {
         SentryFgsBridge.captureMessage("tier test", level = "warning")
 
-        val event = awaitItem(SentryItemType.Event).getEvent(serializer)!!
+        val event = sent.awaitItem(SentryItemType.Event).getEvent(serializer)!!
         assertTrimmedToDiagnosticTier(event.contexts)
     }
 
@@ -62,7 +57,7 @@ class SentryFgsBridgeTierTest {
     fun bootTransactionCarriesOnlyTheDiagnosticTierContexts() {
         SentryFgsBridge.finishSpan(SentryFgsBridge.startBootTransaction(), "ok")
 
-        val transaction = awaitItem(SentryItemType.Transaction).getTransaction(serializer)!!
+        val transaction = sent.awaitItem(SentryItemType.Transaction).getTransaction(serializer)!!
         assertEquals("comapeo.boot", transaction.transaction)
         assertTrimmedToDiagnosticTier(transaction.contexts)
     }
@@ -72,16 +67,13 @@ class SentryFgsBridgeTierTest {
         SentryFgsBridge.countMetric("comapeo.test.tier")
         SentryFgsBridge.flush(2_000)
 
-        val metric = JSONObject(String(awaitItem(SentryItemType.TraceMetric).data))
-            .getJSONArray("items")
-            .getJSONObject(0)
-        val attributes = metric.getJSONObject("attributes")
+        val metric = sent.awaitMetric()
         assertEquals("comapeo.test.tier", metric.getString("name"))
         // Proves sentry-android's own attributes were added before the scrub.
-        assertEquals("Android", attributes.getJSONObject("os.name").getString("value"))
-        assertFalse(attributes.has("device.model"))
-        assertFalse(attributes.has("os.version"))
-        assertEquals("Android", attributes.getJSONObject("device.family").getString("value"))
+        assertEquals("Android", metric.attribute("os.name"))
+        assertNull(metric.attribute("device.model"))
+        assertNull(metric.attribute("os.version"))
+        assertEquals("Android", metric.attribute("device.family"))
     }
 
     private fun assertTrimmedToDiagnosticTier(contexts: Contexts) {
@@ -109,13 +101,4 @@ class SentryFgsBridgeTierTest {
     }
 
     private val serializer get() = Sentry.getCurrentScopes().options.serializer
-
-    private fun awaitItem(type: SentryItemType): SentryEnvelopeItem {
-        val deadline = System.currentTimeMillis() + 5_000
-        while (true) {
-            envelopes.flatMap { it.items }.firstOrNull { it.header.type == type }?.let { return it }
-            check(System.currentTimeMillis() < deadline) { "no $type item was sent" }
-            Thread.sleep(50)
-        }
-    }
 }

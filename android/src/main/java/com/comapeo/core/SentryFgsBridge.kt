@@ -5,8 +5,6 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import io.sentry.Breadcrumb
-import io.sentry.EventProcessor
-import io.sentry.Hint
 import io.sentry.IScope
 import io.sentry.ISpan
 import io.sentry.ITransaction
@@ -14,15 +12,12 @@ import io.sentry.JsonObjectReader
 import io.sentry.NoOpLogger
 import io.sentry.Sentry
 import io.sentry.SentryAttribute
-import io.sentry.SentryAttributeType
 import io.sentry.SentryAttributes
 import io.sentry.SentryBaseEvent
 import io.sentry.SentryDate
 import io.sentry.SentryEvent
 import io.sentry.SentryLevel
-import io.sentry.SentryLogEventAttributeValue
 import io.sentry.SentryLogLevel
-import io.sentry.SentryMetricsEvent
 import io.sentry.SentryNanotimeDate
 import io.sentry.SentryOptions
 import io.sentry.SpanStatus
@@ -32,7 +27,6 @@ import io.sentry.TransactionOptions
 import io.sentry.android.core.InternalSentrySdk
 import io.sentry.android.core.SentryAndroid
 import io.sentry.logger.SentryLogParameters
-import io.sentry.protocol.SentryTransaction
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.StringReader
@@ -134,17 +128,15 @@ object SentryFgsBridge {
      *  runs before sentry-android fills in device/os/app, so it trims nothing. */
     internal fun installBeforeSendHooks(options: SentryOptions, applicationUsageData: Boolean) {
         val tier = TierScopeEventProcessor(applicationUsageData)
-        options.setBeforeSend { event, hint ->
-            NormalizeDeviceFamilyProcessor.process(event, hint)
-            tier.process(event, hint)
+        options.setBeforeSend { event, _ ->
+            NormalizeDeviceFamily.normalize(event)
+            tier.process(event)
         }
-        options.setBeforeSendTransaction { transaction, hint ->
-            NormalizeDeviceFamilyProcessor.process(transaction, hint)
-            tier.process(transaction, hint)
+        options.setBeforeSendTransaction { transaction, _ ->
+            NormalizeDeviceFamily.normalize(transaction)
+            tier.process(transaction)
         }
-        options.metrics.setBeforeSend { metric, _ ->
-            SentryMetricScrub.scrub(metric)?.also(NormalizeDeviceFamilyProcessor::normalize)
-        }
+        SentryMetricScrub.install(options)
     }
 
     /** Level values: `info` / `warning` / `error` / `fatal` / `debug`. Unknown → `info`. */
@@ -493,30 +485,8 @@ object SentryFgsBridge {
  * of `Build.MODEL`, while main-process events (@sentry/react-native) show
  * "Android", so leaving it would split dashboards by process.
  */
-internal object NormalizeDeviceFamilyProcessor : EventProcessor {
-    override fun process(event: SentryEvent, hint: Hint): SentryEvent? {
-        normalize(event)
-        return event
-    }
-
-    override fun process(transaction: SentryTransaction, hint: Hint): SentryTransaction? {
-        normalize(transaction)
-        return transaction
-    }
-
-    private fun normalize(event: SentryBaseEvent) {
+internal object NormalizeDeviceFamily {
+    fun normalize(event: SentryBaseEvent) {
         event.contexts.device?.family = "Android"
     }
-
-    // On a metric this is often the whole model name, which the scrub forbids as `device.model`.
-    fun normalize(metric: SentryMetricsEvent) {
-        if (metric.attributes?.containsKey(FAMILY_ATTRIBUTE) == true) {
-            metric.setAttribute(
-                FAMILY_ATTRIBUTE,
-                SentryLogEventAttributeValue(SentryAttributeType.STRING, "Android"),
-            )
-        }
-    }
-
-    private const val FAMILY_ATTRIBUTE = "device.family"
 }

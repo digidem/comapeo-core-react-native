@@ -1,6 +1,5 @@
 package com.comapeo.core
 
-import io.sentry.Hint
 import io.sentry.SentryEvent
 import io.sentry.SentryLevel
 import io.sentry.SpanId
@@ -59,7 +58,7 @@ class SentryScopeTierTest {
     @Test
     fun diagnosticKeepsCoarseDeviceIdentity() {
         val event = SentryEvent().apply { contexts.setDevice(fullDevice()) }
-        val device = diagnostic.process(event, Hint())!!.contexts.device!!
+        val device = diagnostic.process(event).contexts.device!!
         assertEquals("Google", device.manufacturer)
         assertEquals("google", device.brand)
         assertEquals("Pixel 7a", device.model)
@@ -73,7 +72,7 @@ class SentryScopeTierTest {
     @Test
     fun diagnosticDropsFingerprintFriendlyDeviceFields() {
         val event = SentryEvent().apply { contexts.setDevice(fullDevice()) }
-        val device = diagnostic.process(event, Hint())!!.contexts.device!!
+        val device = diagnostic.process(event).contexts.device!!
         assertNull(device.name)
         assertNull(device.id)
         assertNull(device.screenWidthPixels)
@@ -89,7 +88,7 @@ class SentryScopeTierTest {
     @Test
     fun usageTierAddsScreenMetricsAndTimezoneBack() {
         val event = SentryEvent().apply { contexts.setDevice(fullDevice()) }
-        val device = usage.process(event, Hint())!!.contexts.device!!
+        val device = usage.process(event).contexts.device!!
         assertEquals(1080, device.screenWidthPixels)
         assertEquals(2400, device.screenHeightPixels)
         assertEquals(2.6f, device.screenDensity)
@@ -105,7 +104,7 @@ class SentryScopeTierTest {
     fun storageSizeIsBucketedToStandardSizesAtBothTiers() {
         for (processor in listOf(diagnostic, usage)) {
             val event = SentryEvent().apply { contexts.setDevice(fullDevice()) }
-            val device = processor.process(event, Hint())!!.contexts.device!!
+            val device = processor.process(event).contexts.device!!
             assertEquals(128L * (1L shl 30), device.storageSize)
         }
     }
@@ -134,7 +133,7 @@ class SentryScopeTierTest {
             contexts.setApp(fullApp())
             contexts.put("culture", mapOf("locale" to "es_PE"))
         }
-        val processed = diagnostic.process(event, Hint())!!
+        val processed = diagnostic.process(event)
         // Fingerprint-friendly device/os/app fields survive on an error.
         val device = processed.contexts.device!!
         assertEquals("Maria's Pixel", device.name)
@@ -154,7 +153,7 @@ class SentryScopeTierTest {
             level = SentryLevel.FATAL
             contexts.put("culture", mapOf("locale" to "es_PE"))
         }
-        assertNotNull(usage.process(event, Hint())!!.contexts.get("culture"))
+        assertNotNull(usage.process(event).contexts.get("culture"))
     }
 
     // ── OS context ──────────────────────────────────────────────────
@@ -170,7 +169,7 @@ class SentryScopeTierTest {
     @Test
     fun diagnosticKeepsOsNameAndVersionOnly() {
         val event = SentryEvent().apply { contexts.setOperatingSystem(fullOs()) }
-        val os = diagnostic.process(event, Hint())!!.contexts.operatingSystem!!
+        val os = diagnostic.process(event).contexts.operatingSystem!!
         assertEquals("Android", os.name)
         assertEquals("14", os.version)
         assertNull(os.kernelVersion)
@@ -181,7 +180,7 @@ class SentryScopeTierTest {
     @Test
     fun usageTierAddsKernelAndBuildBack() {
         val event = SentryEvent().apply { contexts.setOperatingSystem(fullOs()) }
-        val os = usage.process(event, Hint())!!.contexts.operatingSystem!!
+        val os = usage.process(event).contexts.operatingSystem!!
         assertEquals("5.15.104-android13-9-abc", os.kernelVersion)
         assertEquals("UQ1A.240205.004", os.build)
     }
@@ -200,7 +199,7 @@ class SentryScopeTierTest {
     @Test
     fun diagnosticKeepsAppIdVersionBuildOnly() {
         val event = SentryEvent().apply { contexts.setApp(fullApp()) }
-        val app = diagnostic.process(event, Hint())!!.contexts.app!!
+        val app = diagnostic.process(event).contexts.app!!
         assertEquals("com.comapeo.app", app.appIdentifier)
         assertEquals("1.2.3", app.appVersion)
         assertEquals("456", app.appBuild)
@@ -212,7 +211,7 @@ class SentryScopeTierTest {
     @Test
     fun usageTierAddsAppNameBackButNotDeviceAppHash() {
         val event = SentryEvent().apply { contexts.setApp(fullApp()) }
-        val app = usage.process(event, Hint())!!.contexts.app!!
+        val app = usage.process(event).contexts.app!!
         assertEquals("CoMapeo", app.appName)
         assertNull(app.deviceAppHash)
         assertNull(app.inForeground)
@@ -224,14 +223,14 @@ class SentryScopeTierTest {
     fun diagnosticDropsCultureEntirely() {
         val event = SentryEvent()
         event.contexts.put("culture", mapOf("locale" to "es_PE", "timezone" to "America/Lima"))
-        assertNull(diagnostic.process(event, Hint())!!.contexts.get("culture"))
+        assertNull(diagnostic.process(event).contexts.get("culture"))
     }
 
     @Test
     fun usageTierKeepsCulture() {
         val event = SentryEvent()
         event.contexts.put("culture", mapOf("locale" to "es_PE"))
-        assertNotNull(usage.process(event, Hint())!!.contexts.get("culture"))
+        assertNotNull(usage.process(event).contexts.get("culture"))
     }
 
     // ── Boot transaction slimming ───────────────────────────────────
@@ -267,7 +266,7 @@ class SentryScopeTierTest {
 
     @Test
     fun diagnosticSlimsBootTransactionToPhaseTimings() {
-        val tx = diagnostic.process(bootTransaction(), Hint())!!
+        val tx = diagnostic.process(bootTransaction())
         assertNull("boot.kind is a foreground-state tag", tx.getTag(SentryTags.BOOT_KIND))
         assertEquals(SentryTags.PROC_FGS, tx.getTag(SentryTags.PROC))
         val span = tx.spans.single()
@@ -281,7 +280,7 @@ class SentryScopeTierTest {
 
     @Test
     fun usageTierKeepsBootKindAndSpanData() {
-        val tx = usage.process(bootTransaction(), Hint())!!
+        val tx = usage.process(bootTransaction())
         assertEquals(SentryTags.BOOT_KIND_USER_FOREGROUND, tx.getTag(SentryTags.BOOT_KIND))
         assertEquals(true, tx.spans.single().data?.get("generated"))
     }
@@ -297,7 +296,7 @@ class SentryScopeTierTest {
             "project.observation.create", 0.0, 2.0, listOf(span),
             emptyMap(), TransactionInfo("custom"),
         )
-        val processed = diagnostic.process(tx, Hint())!!
+        val processed = diagnostic.process(tx)
         assertEquals("comapeo-ipc", processed.spans.single().data?.get("rpc.system"))
     }
 }
