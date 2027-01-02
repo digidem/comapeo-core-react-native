@@ -236,7 +236,25 @@ class NodeJSService {
 
         try? FileManager.default.createDirectory(atPath: socketDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(atPath: privateStorageDir, withIntermediateDirectories: true)
+        excludeStorageFromBackup()
         deleteSocketFiles()
+    }
+
+    /// The data cannot be opened without the root key, which never leaves the
+    /// device. Set on every launch: the flag is lost if the directory is recreated.
+    private func excludeStorageFromBackup() {
+        var url = URL(fileURLWithPath: privateStorageDir, isDirectory: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+            try url.setResourceValues(values)
+        } catch {
+            logCapture(
+                category: SentryCategories.boot,
+                message: "could not exclude backend storage from backup: \(error.localizedDescription)",
+                level: .warning
+            )
+        }
     }
 
     // MARK: - Derivation

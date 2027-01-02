@@ -41,6 +41,31 @@ final class NodeJSServiceTests: XCTestCase {
         return makeMockNodeService(socketDir: testDir)
     }
 
+    // MARK: - Backup exclusion
+
+    private func isExcludedFromBackup(_ path: String) throws -> Bool {
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        return try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+    }
+
+    func testStorageDirIsExcludedFromBackup() throws {
+        let storageDir = (testDir as NSString).appendingPathComponent("private-storage")
+        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
+        XCTAssertTrue(try isExcludedFromBackup(storageDir))
+    }
+
+    /// Deleting the directory loses the flag; the next launch must set it again.
+    func testExclusionIsReappliedWhenStorageDirIsRecreated() throws {
+        let storageDir = (testDir as NSString).appendingPathComponent("private-storage")
+        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
+        try FileManager.default.removeItem(atPath: storageDir)
+        try FileManager.default.createDirectory(atPath: storageDir, withIntermediateDirectories: true)
+        XCTAssertFalse(try isExcludedFromBackup(storageDir))
+
+        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
+        XCTAssertTrue(try isExcludedFromBackup(storageDir))
+    }
+
     // MARK: - Per-component lifecycle tests
     //
     // These exercise the previously-broken paths the per-component
