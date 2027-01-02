@@ -48,11 +48,8 @@ class ShutdownPathTest {
     }
 
     private fun stopServiceAndWait() {
-        // Don't use startServiceWithAction(STOP) here — it starts the service process
-        // and queues a STOP intent that races with subsequent USER_FOREGROUND intents.
-        // Instead, use context.stopService (which doesn't start the process) and
-        // direct process kill. The service's onDestroy calls Process.killProcess which
-        // triggers START_STICKY restart, so we may need to kill multiple times.
+        // Not startServiceWithAction(STOP): that starts the process and its STOP
+        // races later USER_FOREGROUND intents. context.stopService doesn't.
         repeat(5) {
             try {
                 context.stopService(Intent(context, ComapeoCoreService::class.java))

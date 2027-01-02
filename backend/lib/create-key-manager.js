@@ -3,7 +3,7 @@
 //
 // The derive branch — and its `boot.master-key-derive` span — is the normal
 // first boot after install: native has nothing cached, we derive, and the key
-// goes back to native for the next boot (docs/master-key-cache-plan.md §4).
+// goes back to native for the next boot (docs/KEY-STORAGE.md, "The master-key cache").
 // Seeing the span on every boot of the same install is the degraded signal.
 
 import { KeyManager } from "@comapeo/crypto";
