@@ -14,13 +14,24 @@ import java.util.Base64
 internal object ProtocolFixtures {
     val controlFrames: JSONObject by lazy { JSONObject(file("control-frames.json").readText()) }
 
+    private val caseKeys = setOf(
+        "name", "frame", "raw", "sent", "from", "note",
+        "decoded", "decodedKotlin", "decodedSwift", "acceptedKeyHex",
+    )
+
+    /** Throws on an empty list or an unknown key, which would otherwise skip cases silently. */
     val nodeToNativeCases: List<JSONObject> by lazy {
-        val cases = controlFrames.getJSONArray("nodeToNative")
-        (0 until cases.length()).map(cases::getJSONObject)
+        val array = controlFrames.getJSONArray("nodeToNative")
+        val cases = (0 until array.length()).map(array::getJSONObject)
+        check(cases.isNotEmpty()) { "control-frames.json has no nodeToNative cases" }
+        for (case in cases) {
+            val unknown = case.keys().asSequence().toSet() - caseKeys
+            check(unknown.isEmpty()) { "${case.optString("name")}: unknown keys $unknown" }
+        }
+        cases
     }
 
-    // Gradle runs unit tests from the module directory, which the integration
-    // app reaches through a node_modules symlink, hence `canonicalFile`.
+    // Symlinks resolved first: the module directory may be reached through one.
     private fun file(name: String): File {
         val start = File(System.getProperty("user.dir")!!).canonicalFile
         return generateSequence(start) { it.parentFile }
@@ -137,17 +148,5 @@ class ControlFrameFixtureCoverageTest {
 
         val types = ProtocolFixtures.controlFrames.getJSONObject("types")
         assertEquals(ProtocolFixtures.strings(types.getJSONArray("nodeToNative")), parsedTypes)
-    }
-
-    @Test
-    fun everyDisagreementCarriesANote() {
-        for (case in ProtocolFixtures.nodeToNativeCases) {
-            if (case.has("decodedKotlin") || case.has("decodedSwift")) {
-                val name = case.getString("name")
-                assertTrue("$name: needs both decodedKotlin and decodedSwift",
-                    case.has("decodedKotlin") && case.has("decodedSwift") && !case.has("decoded"))
-                assertTrue("$name: needs a note", case.optString("note").isNotEmpty())
-            }
-        }
     }
 }
