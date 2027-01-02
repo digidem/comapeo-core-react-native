@@ -292,7 +292,7 @@ class ComapeoCoreModule : Module() {
         // manifest-declared permission as granted, so both helpers resolve
         // `granted` without a dialog. The module only exposes these — the
         // host app decides when to call them (rationale + settings deep-link
-        // UX live in the host). See docs/ForegroundService.md.
+        // UX live in the host). See README "Notification permission".
         AsyncFunction("getNotificationPermissionsAsync") { promise: Promise ->
             Permissions.getPermissionsWithPermissionsManager(
                 appContext.permissions,

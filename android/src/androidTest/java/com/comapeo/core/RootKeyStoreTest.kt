@@ -262,7 +262,7 @@ class RootKeyStoreTest {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
         RootKeyStore(context).loadOrInitialize()
 
-        // §2.1: the legacy entry is the only on-device recovery hatch — migration is
+        // The legacy entry is the only on-device recovery hatch — migration is
         // one-way and must never delete it.
         val legacy = context.getSharedPreferences(
             LegacyRootKeyDecoder.SECURE_STORE_PREFS_NAME,
@@ -282,7 +282,7 @@ class RootKeyStoreTest {
         assertArrayEquals(KNOWN_BYTES, first.key)
 
         // Simulate an OEM credential reset wiping only the native wrapper key, leaving the
-        // native blob and the legacy entry in place — the §7 "native decrypt fails" path that
+        // native blob and the legacy entry in place — the "native decrypt fails" path that
         // nativeCorruptWithValidLegacyRecoversViaFallback (a parse failure) does not exercise.
         val ks = KeyStore.getInstance(RootKeyStore.ANDROID_KEY_STORE).apply { load(null) }
         ks.deleteEntry(RootKeyStore.WRAPPER_KEY_ALIAS)

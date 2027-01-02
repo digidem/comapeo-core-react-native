@@ -116,7 +116,8 @@
     "react-native": "*"
   },
   "dependencies": {
-    "@comapeo/ipc": "11.0.1"
+    "@comapeo/ipc": "11.0.1",
+    "rpc-reflector": "^4.5.0"
   },
   "allowScripts": {
     "@sentry/cli": false,
