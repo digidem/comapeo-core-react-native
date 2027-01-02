@@ -176,6 +176,9 @@ Measured on a Pixel 7a (API 34) emulator with release builds, medians:
 | Service process peak memory (RSS) | 245 MB | 238 MB |
 | Service CPU time at `ready` | 6.12 s | 5.86 s |
 
+In production the same SDK load and init span ran at p50 101 ms and p95 567 ms
+over 30 days before the change.
+
 Memory is the firm result. Boot time improves by only about 4%: the import of
 `index.mjs` that follows takes 0.6 to 0.9 s longer, probably because V8 now
 grows its heap there instead of during SDK load. That cause is not confirmed.
@@ -195,5 +198,6 @@ extra code. The full list is in
   context handling is the OpenTelemetry context manager.
 - **Waiting for Sentry.** No lighter Node SDK was announced for v10.
 
-**What would change this.** Sentry SDK v11's `@sentry/node` can run without
-OpenTelemetry. Re-measure against it when upgrading.
+**What would change this.** Sentry SDK v11's `@sentry/node` no longer sets up
+OpenTelemetry by default, and `@opentelemetry/api` is its only OpenTelemetry
+dependency. Re-measure against it when upgrading.

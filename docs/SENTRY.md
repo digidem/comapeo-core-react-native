@@ -350,13 +350,14 @@ The bundle has two Sentry chunks, loaded differently:
 | Chunk | Size | Loaded | Holds |
 |---|---|---|---|
 | `chunks/sentry-*.mjs` | about 10 KB | always | the adapter: `lib/sentry.js`, `lib/metrics.js`, `before-send.js`, `lib/node-resources.js` |
-| `chunks/sentry-init-*.mjs` | about 86 KB | only with `--sentryDsn` | `@sentry/core` and `lib/sentry-init.js` |
+| `chunks/sentry-init-*.mjs` | about 85 KB | only with `--sentryDsn` | `@sentry/core` and `lib/sentry-init.js` |
 
 **The adapter must never import `@sentry/core`.** It is on the path every boot
 takes, and each of its exports does nothing until `sentry-init.js` passes the
 SDK in. When adapter code needs another SDK function, add it to the `SentrySdk`
-object in `sentry-init.js`; a function missing from that object fails silently
-at runtime, because the capture helpers catch their own errors.
+object in `sentry-init.js`; a function missing from that object can fail
+silently at runtime: `captureFatal` and `captureWarning` catch their own
+errors.
 
 `loader.mjs`, the entry point on both platforms, imports `lib/sentry-init.js`
 before `index.mjs`, so the client and the async context exist before any code
@@ -795,9 +796,6 @@ the 72-hour expiry, so full sampling inside it needs no sampling logic.
 **No `sentry-native` in Node, no stall-stack integration.** A crash in Node is
 already a crash of the native process, which the native SDK reports. The stall
 integrations need the V8 inspector or an unbuilt addon.
-
-**The backend's SDK is built from `@sentry/core`, not `@sentry/node`.** See
-[DECISIONS.md](./DECISIONS.md#the-backends-sentry-client-is-built-from-sentrycore).
 
 **`@comapeo/core` spans are not forwarded.** `@comapeo/core` emits no
 OpenTelemetry spans today, and the backend registers no OpenTelemetry tracer
