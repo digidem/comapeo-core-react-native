@@ -173,6 +173,17 @@ export function bootOutcome(outcome, errorPhase) {
 }
 
 /**
+ * Native sent a `masterKey` the backend could not use; it re-derives instead
+ * and sends the result back, so a corrupt cache self-heals. Any occurrence
+ * means a native-side bug.
+ *
+ * @param {string} reason `type` / `encoding` / `trailing-bits`
+ */
+export function masterKeyRejected(reason) {
+  count("comapeo.boot.master_key_rejected", { reason });
+}
+
+/**
  * @param {string} phase
  * @param {number} ms
  */
@@ -209,7 +220,7 @@ export function syncSession(outcome, ms, peersBucket, bytesBucket) {
 
 /**
  * Backend footprint gauges, at the diagnostic tier. What each number measures,
- * why the RSS pair is Android-only and why this tier: docs/BENCHMARKING.md.
+ * why the RSS pair is Android-only and why this tier: docs/SENTRY.md.
  *
  * @param {import("./memory-snapshot.js").MemorySnapshot} snapshot
  * @param {"boot" | "interval"} sample Which of the two call sites emitted it —

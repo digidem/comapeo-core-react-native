@@ -1,15 +1,16 @@
 name: PR Title
 "on":
-  pull_request_target:
+  # Not `pull_request_target`: GitHub blocks that event by default in public
+  # repos, and nothing here needs secrets.
+  pull_request:
     types:
       - opened
       - edited
       - reopened
       - synchronize
-  # Also run in the merge queue so the required `Lint conventional title` check
-  # reports there (as a no-op — the title was already validated on the PR, and
-  # the queue can't change it). Without this the check never runs on merge_group
-  # and, being required, would block the queue.
+  # Also report in the merge queue, as a no-op: there's no PR title to lint
+  # there. `Lint conventional title` isn't a required check today, so a bad title
+  # doesn't block a merge; if it's ever made required, the queue needs this.
   merge_group:
 jobs:
   lint:
@@ -26,7 +27,7 @@ jobs:
     steps:
       # On merge_group there's no PR title to lint; the job just reports success.
       - if: github.event_name != 'merge_group'
-        uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
+        uses: amannn/action-semantic-pull-request@2252a14e810aa9b85c2d560bd7070c802206ecf6 # v6.1.2
         env:
           GITHUB_TOKEN: ${{ github.token }}
         with:
@@ -48,13 +49,19 @@ jobs:
     needs: lint
     # PR-only: there's no PR to label in the merge queue. Explicit success()
     # check keeps the optic-bot skip (lint skipped → label skipped) intact.
-    if: needs.lint.result == 'success' && github.event_name != 'merge_group'
+    # Fork PRs always get a read-only token on `pull_request`, so they can't be
+    # labeled here; a maintainer adds their changelog label. (Dependabot's token
+    # is raised by the `permissions` block below.)
+    if: >-
+      needs.lint.result == 'success' &&
+      github.event_name != 'merge_group' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       pull-requests: write
     steps:
       # Derives a changelog label from the conventional-commit PR title so devs
       # only need to write a good title; the label drives .github/release.yml.
-      # Title-only — never checks out PR code, so pull_request_target is safe here.
+      # Title-only — never checks out PR code.
       - uses: actions/github-script@v9
         with:
           script: | #js

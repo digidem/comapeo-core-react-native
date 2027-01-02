@@ -48,11 +48,8 @@ class ShutdownPathTest {
     }
 
     private fun stopServiceAndWait() {
-        // Don't use startServiceWithAction(STOP) here — it starts the service process
-        // and queues a STOP intent that races with subsequent USER_FOREGROUND intents.
-        // Instead, use context.stopService (which doesn't start the process) and
-        // direct process kill. The service's onDestroy calls Process.killProcess which
-        // triggers START_STICKY restart, so we may need to kill multiple times.
+        // Not startServiceWithAction(STOP): that starts the process and its STOP
+        // races later USER_FOREGROUND intents. context.stopService doesn't.
         repeat(5) {
             try {
                 context.stopService(Intent(context, ComapeoCoreService::class.java))
@@ -174,21 +171,19 @@ class ShutdownPathTest {
     }
 
     @Test
-    fun notificationStopActionStopsService() {
+    fun stopActionWhileBackgroundedStopsService() {
         startServiceWithAction(Actions.USER_FOREGROUND)
         assertTrue("Service should start", waitForServiceRunning())
         // Wait for Node.js to fully initialize
         Thread.sleep(5000)
 
-        // Simulate backgrounding to show the Stop button in notification
         startServiceWithAction(Actions.USER_BACKGROUND)
         Thread.sleep(2000)
 
-        // Send the STOP intent directly (same as what the notification PendingIntent does)
         startServiceWithAction(Actions.STOP)
 
         assertTrue(
-            "Service should stop after notification stop action",
+            "Service should stop after STOP action",
             waitForServiceStopped()
         )
     }
