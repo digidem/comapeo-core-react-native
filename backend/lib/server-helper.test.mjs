@@ -16,6 +16,17 @@ test("listen() resolves and reports 'started', close() reports 'closed'", async 
   assert.equal(server.state, "closed");
 });
 
+test("listen() rejects when the path is already bound", async (t) => {
+  const path = socketPath();
+  const first = new ServerHelper(() => {});
+  await first.listen(path);
+  t.after(() => first.close());
+
+  const second = new ServerHelper(() => {});
+  await assert.rejects(second.listen(path), { code: "EADDRINUSE" });
+  assert.equal(second.state, "closed");
+});
+
 test("close() destroys open connections and resolves", async (t) => {
   /** @type {Array<import('node:net').Socket>} */
   const accepted = [];

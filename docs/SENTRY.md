@@ -374,7 +374,7 @@ comapeo.boot  (native transaction, op "boot")
   [#68](https://github.com/digidem/comapeo-core-react-native/issues/68).
 
 There is no native shutdown transaction. The backend wraps its shutdown steps
-(`shutdown.close-*`) in `withSpan`, which always records the phase metric and
+(`shutdown.*`) in `withSpan`, which always records the phase metric and
 produces a span only when traces are sampled.
 
 ### RPC traces (`debug`)

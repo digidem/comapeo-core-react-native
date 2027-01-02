@@ -1,4 +1,4 @@
-import { ServerHelper } from "./server-helper.js";
+import { CLOSE_FLUSH_TIMEOUT_MS, ServerHelper } from "./server-helper.js";
 import { SocketMessagePort } from "./message-port.js";
 import * as metrics from "./metrics.js";
 
@@ -90,7 +90,7 @@ export class SimpleRpcServer extends ServerHelper {
       typeof message !== "object" ||
       !("type" in message) ||
       typeof message.type !== "string" ||
-      !(message.type in this.#methods)
+      !Object.hasOwn(this.#methods, message.type)
     ) {
       // Log the routing field only, never the payload: the init frame
       // carries the rootKey, and this socket is where it travels.
@@ -166,13 +166,21 @@ export class SimpleRpcServer extends ServerHelper {
    * @override
    */
   async close() {
-    await Promise.all(
+    const drained = Promise.all(
       [...this.#clients].map((client) =>
         client.drained().catch((e) => {
           console.error("close: client drain failed", e);
         }),
       ),
     );
+    // A client that has stopped reading never drains.
+    /** @type {NodeJS.Timeout | undefined} */
+    let timer;
+    const timedOut = new Promise((resolve) => {
+      timer = setTimeout(resolve, CLOSE_FLUSH_TIMEOUT_MS);
+    });
+    await Promise.race([drained, timedOut]);
+    clearTimeout(timer);
     await super.close();
   }
 }

@@ -6,6 +6,9 @@ import ensureError from "ensure-error";
  * @import {JsonValue} from "type-fest"
  */
 
+/** How long `close()` lets a connection flush before destroying it. */
+export const CLOSE_FLUSH_TIMEOUT_MS = 1000;
+
 /**
  * Helper class to wrap server.listen() in a promise and gracefully close all
  * connections on server.close()
@@ -44,26 +47,13 @@ export class ServerHelper extends TypedEmitter {
    * @param {string} path
    */
   listen(path) {
-    let tries = 0;
     this.#state = "starting";
     return /** @type {Promise<void>} */ (
       new Promise((resolve, reject) => {
         /** @param {Error} error */
         const onError = (error) => {
-          if ("code" in error && error.code === "EADDRINUSE") {
-            if (tries++ > 3) {
-              this.#state = "closed";
-              reject(error);
-              return;
-            }
-            setTimeout(() => {
-              this.#server.close();
-              this.#server.listen(path);
-            }, 1000);
-          } else {
-            this.#state = "closed";
-            reject(error);
-          }
+          this.#state = "closed";
+          reject(error);
         };
         this.#server.once("error", onError);
         try {
@@ -104,7 +94,12 @@ export class ServerHelper extends TypedEmitter {
       socket.destroySoon();
     }
     this.#server.close();
+    // A client that has stopped reading never lets `destroySoon()` finish.
+    const forceClose = setTimeout(() => {
+      for (const socket of this.#connections) socket.destroy();
+    }, CLOSE_FLUSH_TIMEOUT_MS);
     await Promise.all(closePromises);
+    clearTimeout(forceClose);
     this.#state = "closed";
   }
 }
