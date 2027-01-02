@@ -28,8 +28,8 @@ const PII_STRING_PATTERNS = [
   // The optional quote AFTER the separator matches the scrubbers': without it
   // the quoted `{"masterKey":"…"}` init-frame shape slips past. The leading
   // `\w*` reaches identifiers that only end in the marker.
-  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?[^\s,;&"']+/gi,
-  /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/gi,
+  /\b\w*(?:root|master)[_-]?key\b\s*(?:["']\s*)?[:=]\s*["']?[^\s,;&"']+/gi,
+  /\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?/gi,
 ];
 
 /** Object keys that must never carry an unredacted value. */

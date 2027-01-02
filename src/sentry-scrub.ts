@@ -59,7 +59,7 @@ const SCRUB_PATTERNS: RegExp[] = [
   // keeps innocent words like `masterkeyboard` out.
   // A Buffer or typed array printed by util.inspect or JSON is redacted whole,
   // and to the end of the string when its closer was cut off.
-  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?(?:<Buffer[^>]*>?|(?:\w*Array\(\d+\)\s*)?\[[^\]]*\]?|\{[^}]*\}?|[^\s,;&"']+)/gi,
+  /\b\w*(?:root|master)[_-]?key\b\s*(?:["']\s*)?[:=]\s*["']?(?:<Buffer[^>]*>?|(?:\w*Array\(\d+\)\s*)?\[[^\]]*\]?|\{[^}]*\}?|[^\s,;&"']+)/gi,
   // NOTE: there is deliberately NO value-shape rule for bare (unmarked)
   // rootkey-like tokens. A broad base64 rule over-matched trace ids and
   // type names, and an exact-shape rule is coupled to one encoding of the
@@ -72,7 +72,7 @@ const SCRUB_PATTERNS: RegExp[] = [
   // Latitude / longitude markers followed by a number. `lon` is the field
   // name @comapeo/schema observations actually use. Optional quote between
   // key and separator so JSON-serialized coordinates (`"lat":-12.3`) match.
-  /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/gi,
+  /\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?/gi,
 ];
 
 /** Object keys whose value is a raw coordinate or one of the device keys —
@@ -104,7 +104,7 @@ const FORBIDDEN_METRIC_TAG_NAMES = new Set([
 /** Forbidden tag *values* — lat/lng shapes. (No bare-token value rule
  *  here either; see the SCRUB_PATTERNS note above.) */
 const FORBIDDEN_METRIC_VALUE_PATTERNS: RegExp[] = [
-  /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/i,
+  /\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?/i,
 ];
 
 export function scrubString(input: string): string {

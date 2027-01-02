@@ -1,5 +1,6 @@
 package com.comapeo.core
 
+import io.sentry.Hint
 import io.sentry.SentryAttributeType
 import io.sentry.SentryLogEventAttributeValue
 import io.sentry.SentryMetricsEvent
@@ -32,7 +33,7 @@ internal object SentryMetricScrub {
 
     private val FORBIDDEN_METRIC_VALUE_PATTERNS = listOf(
         Regex(
-            """\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?""",
+            """\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?""",
             RegexOption.IGNORE_CASE,
         ),
     )

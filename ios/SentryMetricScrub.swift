@@ -26,7 +26,7 @@ enum SentryMetricScrub {
     private static let forbiddenMetricValuePatterns: [NSRegularExpression] = [
         // swiftlint:disable:next force_try
         try! NSRegularExpression(
-            pattern: #"\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?"#,
+            pattern: #"\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?"#,
             options: [.caseInsensitive]
         ),
     ]
