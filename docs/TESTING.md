@@ -62,6 +62,16 @@ What each layer is for:
 - **Device e2e** runs the whole stack on real phones; see "The device e2e
   suite".
 
+### The shared protocol fixtures
+
+The control-socket frames have one set of test fixtures, in
+[`test-support/protocol/`](../test-support/protocol/README.md): every frame in
+each direction, and the length-prefixed bytes on the socket. The backend,
+Swift package and JVM unit tests read them. They check what each side sends
+and how it parses what it receives, except on Android, where only parsing is
+checked: the frames Android sends and its framing need a device. Change a
+frame in the fixtures first.
+
 ### The two test apps
 
 Both are Expo apps under `apps/`, and their `ios/` and `android/` folders are

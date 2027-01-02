@@ -6,22 +6,6 @@ import FramedStream from "framed-stream";
 import { SocketMessagePort } from "./message-port.js";
 import { connectedSocketPair, delay, waitFor } from "./test-helpers.mjs";
 
-test("delivers a message with the payload in event.data", async (t) => {
-  const { serverSocket, clientSocket } = await connectedSocketPair(t);
-  const sender = new SocketMessagePort(clientSocket);
-  const receiver = new SocketMessagePort(serverSocket);
-
-  /** @type {unknown[]} */
-  const received = [];
-  receiver.addEventListener("message", (event) => received.push(event.data));
-  receiver.start();
-
-  sender.postMessage({ hello: "world", n: 1 });
-
-  await waitFor(() => received.length === 1, { message: "message delivered" });
-  assert.deepEqual(received[0], { hello: "world", n: 1 });
-});
-
 test("messages received before start() are queued and flushed in order", async (t) => {
   const { serverSocket, clientSocket } = await connectedSocketPair(t);
   const sender = new SocketMessagePort(clientSocket);

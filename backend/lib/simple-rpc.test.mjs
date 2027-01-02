@@ -132,45 +132,6 @@ test("broadcast followed by close in the same tick still delivers", async (t) =>
   });
 });
 
-test("an unknown message type is ignored without throwing", async (t) => {
-  let called = false;
-  const { path } = await startServer(t, {
-    init: () => {
-      called = true;
-    },
-  });
-
-  const socket = await connectSocket(t, path);
-  const client = new SocketMessagePort(socket);
-  client.start();
-  client.postMessage({ type: "does-not-exist" });
-  client.postMessage({ type: "init" });
-
-  await waitFor(() => called, { message: "valid message still handled" });
-  assert.ok(called, "later valid message must still be handled");
-});
-
-test("a non-string or missing type is ignored without throwing", async (t) => {
-  let called = false;
-  const { path } = await startServer(t, {
-    init: () => {
-      called = true;
-    },
-  });
-
-  const socket = await connectSocket(t, path);
-  const client = new SocketMessagePort(socket);
-  client.start();
-  client.postMessage(/** @type {any} */ ({ type: 42 }));
-  client.postMessage(/** @type {any} */ ({ type: null }));
-  client.postMessage(/** @type {any} */ ({ noType: true }));
-  client.postMessage("just a string");
-  client.postMessage({ type: "init" });
-
-  await waitFor(() => called, { message: "valid message still handled" });
-  assert.ok(called, "a later well-formed message must still be handled");
-});
-
 test("a malformed frame does not crash the server", async (t) => {
   /** @type {unknown[]} */
   const received = [];

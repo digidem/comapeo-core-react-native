@@ -1,0 +1,324 @@
+{
+  "types": {
+    "nativeToNode": ["init", "shutdown", "error-native"],
+    "nodeToNative": ["started", "ready", "stopping", "error", "master-key", "sentry-event", "sentry-envelope"]
+  },
+  "nodeToNative": [
+    {
+      "name": "started",
+      "sent": true,
+      "frame": { "type": "started" },
+      "decoded": { "type": "started" }
+    },
+    {
+      "name": "ready",
+      "sent": true,
+      "frame": { "type": "ready" },
+      "decoded": { "type": "ready" }
+    },
+    {
+      "name": "stopping",
+      "sent": true,
+      "frame": { "type": "stopping" },
+      "decoded": { "type": "stopping" }
+    },
+    {
+      "name": "error with phase, message and stack",
+      "sent": true,
+      "frame": {"type":"error","phase":"construct","message":"boom","stack":"Error: boom\n    at boot (index.js:1:1)"},
+      "decoded": { "type": "error", "phase": "construct", "message": "boom" },
+      "note": "The backend always sends `stack`; neither native parser reads it."
+    },
+    {
+      "name": "error without phase or message",
+      "frame": { "type": "error" },
+      "decoded": { "type": "error", "phase": "unknown", "message": "(no message)" },
+      "note": "The backend never sends this; both native parsers fill in defaults rather than reject."
+    },
+    {
+      "name": "error with a numeric phase and message",
+      "frame": { "type": "error", "phase": 42, "message": 7 },
+      "decodedKotlin": { "type": "error", "phase": "42", "message": "7" },
+      "decodedSwift": { "type": "error", "phase": "unknown", "message": "(no message)" },
+      "note": "Disagreement, undecided: Kotlin's optString turns a number into its text, Swift falls back to the defaults, and nothing says which is meant."
+    },
+    {
+      "name": "master-key",
+      "sent": true,
+      "from": {"masterKeyHex":"bed4350c496024724d50592eb2cd4f61b3333ea871c495f63a4f687aed67f82c"},
+      "frame": {"type":"master-key","masterKey":"vtQ1DElgJHJNUFkuss1PYbMzPqhxxJX2Ok9oeu1n+Cw="},
+      "decoded": {"type":"master-key","masterKey":"vtQ1DElgJHJNUFkuss1PYbMzPqhxxJX2Ok9oeu1n+Cw="},
+      "acceptedKeyHex": "bed4350c496024724d50592eb2cd4f61b3333ea871c495f63a4f687aed67f82c"
+    },
+    {
+      "name": "master-key with unused trailing bits set",
+      "frame": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
+      "decoded": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
+      "acceptedKeyHex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "note": "Disagreement, intended: native accepts this spelling because the backend never sends it, while the backend refuses the same string on an init frame (see the nativeToNode case)."
+    },
+    {
+      "name": "master-key that is base64 of 31 bytes",
+      "frame": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=="},
+      "decoded": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ=="},
+      "acceptedKeyHex": null
+    },
+    {
+      "name": "master-key that is base64 of 33 bytes",
+      "frame": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
+      "decoded": {"type":"master-key","masterKey":"AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB"},
+      "acceptedKeyHex": null
+    },
+    {
+      "name": "master-key without padding",
+      "frame": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+      "decoded": {"type":"master-key","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+      "acceptedKeyHex": null,
+      "note": "Base64 decoders accept this and return 32 bytes, so only native's own check of the text drops it."
+    },
+    {
+      "name": "master-key with characters outside the base64 alphabet",
+      "frame": {"type":"master-key","masterKey":"*******************************************="},
+      "decoded": {"type":"master-key","masterKey":"*******************************************="},
+      "acceptedKeyHex": null
+    },
+    {
+      "name": "master-key without masterKey",
+      "frame": { "type": "master-key" },
+      "decoded": { "malformed": "masterKey" }
+    },
+    {
+      "name": "master-key with an empty masterKey",
+      "frame": { "type": "master-key", "masterKey": "" },
+      "decoded": { "malformed": "masterKey" }
+    },
+    {
+      "name": "master-key with a numeric masterKey",
+      "frame": { "type": "master-key", "masterKey": 42 },
+      "decoded": { "malformed": "masterKey" }
+    },
+    {
+      "name": "master-key with an object masterKey",
+      "frame": { "type": "master-key", "masterKey": {} },
+      "decoded": { "malformed": "masterKey" }
+    },
+    {
+      "name": "sentry-event",
+      "sent": true,
+      "from": {"envelope":[{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","sent_at":"2026-01-01T00:00:00.000Z"},[[{"type":"event"},{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","level":"error","platform":"node","message":"boom"}]]]},
+      "frame": {"type":"sentry-event","payload":{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","level":"error","platform":"node","message":"boom"}},
+      "decoded": {"type":"sentry-event","payload":{"event_id":"9ec79c33ec9942ab8353589fcb2e04dc","level":"error","platform":"node","message":"boom"}}
+    },
+    {
+      "name": "sentry-event without payload",
+      "frame": { "type": "sentry-event" },
+      "decoded": { "malformed": "payload" }
+    },
+    {
+      "name": "sentry-event with a string payload",
+      "frame": { "type": "sentry-event", "payload": "{}" },
+      "decoded": { "malformed": "payload" }
+    },
+    {
+      "name": "sentry-event with an array payload",
+      "frame": { "type": "sentry-event", "payload": [] },
+      "decoded": { "malformed": "payload" }
+    },
+    {
+      "name": "sentry-envelope",
+      "sent": true,
+      "from": {"envelope":[{"sent_at":"2026-01-01T00:00:00.000Z"},[[{"type":"session"},{"sid":"7c7b6585f8b14a1c9e2d5f0a3b4c5d6e","init":true,"status":"ok"}]]]},
+      "frame": {"type":"sentry-envelope","data":"eyJzZW50X2F0IjoiMjAyNi0wMS0wMVQwMDowMDowMC4wMDBaIn0KeyJ0eXBlIjoic2Vzc2lvbiIsImxlbmd0aCI6Njh9Cnsic2lkIjoiN2M3YjY1ODVmOGIxNGExYzllMmQ1ZjBhM2I0YzVkNmUiLCJpbml0Ijp0cnVlLCJzdGF0dXMiOiJvayJ9"},
+      "decoded": {"type":"sentry-envelope","data":"eyJzZW50X2F0IjoiMjAyNi0wMS0wMVQwMDowMDowMC4wMDBaIn0KeyJ0eXBlIjoic2Vzc2lvbiIsImxlbmd0aCI6Njh9Cnsic2lkIjoiN2M3YjY1ODVmOGIxNGExYzllMmQ1ZjBhM2I0YzVkNmUiLCJpbml0Ijp0cnVlLCJzdGF0dXMiOiJvayJ9"}
+    },
+    {
+      "name": "sentry-envelope without data",
+      "frame": { "type": "sentry-envelope" },
+      "decoded": { "malformed": "data" }
+    },
+    {
+      "name": "sentry-envelope with empty data",
+      "frame": { "type": "sentry-envelope", "data": "" },
+      "decodedKotlin": { "malformed": "data" },
+      "decodedSwift": { "type": "sentry-envelope", "data": "" },
+      "note": "Disagreement, undecided: Kotlin rejects an empty string, Swift passes it to the Sentry SDK, and nothing says which is meant."
+    },
+    {
+      "name": "sentry-envelope with numeric data",
+      "frame": { "type": "sentry-envelope", "data": 42 },
+      "decodedKotlin": { "type": "sentry-envelope", "data": "42" },
+      "decodedSwift": { "malformed": "data" },
+      "note": "Disagreement: Kotlin's optString turns the number into its text, Swift rejects it. Rejecting is intended: both parsers report the field as a missing string."
+    },
+    {
+      "name": "unknown type",
+      "frame": { "type": "forward-compat" },
+      "decoded": { "malformed": "type=\"forward-compat\"" }
+    },
+    {
+      "name": "missing type",
+      "frame": { "phase": "construct" },
+      "decoded": { "malformed": "type=\"\"" }
+    },
+    {
+      "name": "numeric type",
+      "frame": { "type": 7 },
+      "decoded": { "malformed": "type=" }
+    },
+    {
+      "name": "a frame type only the backend receives",
+      "frame": { "type": "shutdown" },
+      "decoded": { "malformed": "type=\"shutdown\"" }
+    },
+    {
+      "name": "JSON array",
+      "frame": [{ "type": "started" }],
+      "decoded": { "malformed": "Non-JSON" }
+    },
+    {
+      "name": "JSON string",
+      "frame": "started",
+      "decoded": { "malformed": "Non-JSON" }
+    },
+    {
+      "name": "not JSON",
+      "raw": "{\"type\":\"started\"",
+      "decoded": { "malformed": "Non-JSON" }
+    },
+    {
+      "name": "empty",
+      "raw": "",
+      "decoded": { "malformed": "Non-JSON" }
+    }
+  ],
+  "nativeToNode": [
+    {
+      "name": "init with the root key only",
+      "sent": true,
+      "from": { "rootKeyHex": "000102030405060708090a0b0c0d0e0f" },
+      "frame": { "type": "init", "rootKey": "AAECAwQFBgcICQoLDA0ODw==" },
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","derivesMasterKeyHex":"bed4350c496024724d50592eb2cd4f61b3333ea871c495f63a4f687aed67f82c"}
+    },
+    {
+      "name": "init with a cached master key",
+      "sent": true,
+      "from": {"rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyHex":"bed4350c496024724d50592eb2cd4f61b3333ea871c495f63a4f687aed67f82c"},
+      "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":"vtQ1DElgJHJNUFkuss1PYbMzPqhxxJX2Ok9oeu1n+Cw="},
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyHex":"bed4350c496024724d50592eb2cd4f61b3333ea871c495f63a4f687aed67f82c"}
+    },
+    {
+      "name": "init without rootKey",
+      "frame": { "type": "init" },
+      "node": {"outcome":"fatal","phase":"init","message":"init.rootKey must be a base64 string"}
+    },
+    {
+      "name": "init with a numeric rootKey",
+      "frame": { "type": "init", "rootKey": 7 },
+      "node": {"outcome":"fatal","phase":"init","message":"init.rootKey must be a base64 string"}
+    },
+    {
+      "name": "init with a rootKey that is not base64",
+      "frame": { "type": "init", "rootKey": "not-base64" },
+      "node": {"outcome":"fatal","phase":"init","message":"init.rootKey is not strict-base64 of 16 bytes"}
+    },
+    {
+      "name": "init with a rootKey that is base64 of 32 bytes",
+      "frame": {"type":"init","rootKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="},
+      "node": {"outcome":"fatal","phase":"init","message":"init.rootKey is not strict-base64 of 16 bytes"}
+    },
+    {
+      "name": "init with a rootKey with unused trailing bits set",
+      "frame": { "type": "init", "rootKey": "AAAAAAAAAAAAAAAAAAAAAB==" },
+      "node": { "outcome": "fatal", "phase": "init", "message": "round trip" }
+    },
+    {
+      "name": "init with a numeric masterKey",
+      "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":7},
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyWarning":"type"}
+    },
+    {
+      "name": "init with a masterKey that is not base64",
+      "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":"not base64 at all!!!"},
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyWarning":"encoding"}
+    },
+    {
+      "name": "init with a masterKey that is base64 of 16 bytes",
+      "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":"AAECAwQFBgcICQoLDA0ODw=="},
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyWarning":"encoding"}
+    },
+    {
+      "name": "init with a masterKey with unused trailing bits set",
+      "frame": {"type":"init","rootKey":"AAECAwQFBgcICQoLDA0ODw==","masterKey":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB="},
+      "node": {"outcome":"init","rootKeyHex":"000102030405060708090a0b0c0d0e0f","masterKeyWarning":"trailing-bits"},
+      "note": "Disagreement, intended: the backend refuses a spelling that native accepts on a master-key frame (see the nodeToNative case)."
+    },
+    {
+      "name": "shutdown",
+      "sent": true,
+      "frame": { "type": "shutdown" },
+      "node": { "outcome": "stopping" }
+    },
+    {
+      "name": "error-native",
+      "sent": true,
+      "from": { "phase": "rootkey", "message": "root key unavailable" },
+      "frame": {"type":"error-native","phase":"rootkey","message":"root key unavailable"},
+      "node": {"outcome":"fatal","phase":"rootkey","message":"root key unavailable"}
+    },
+    {
+      "name": "error-native without message",
+      "frame": { "type": "error-native", "phase": "rootkey" },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "error-native with a numeric phase",
+      "frame": {"type":"error-native","phase":7,"message":"root key unavailable"},
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "unknown type",
+      "frame": { "type": "forward-compat" },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "missing type",
+      "frame": { "rootKey": "AAECAwQFBgcICQoLDA0ODw==" },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "numeric type",
+      "frame": { "type": 7 },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "null type",
+      "frame": { "type": null },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "a frame type only native receives",
+      "frame": { "type": "ready" },
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "JSON array",
+      "frame": [{ "type": "shutdown" }],
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "JSON string",
+      "frame": "shutdown",
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "JSON null",
+      "frame": null,
+      "node": { "outcome": "ignored" }
+    },
+    {
+      "name": "not JSON",
+      "raw": "{\"type\":\"shutdown\"",
+      "node": { "outcome": "messageerror" }
+    }
+  ]
+}

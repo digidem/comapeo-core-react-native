@@ -23,9 +23,9 @@ final class MockBackend {
     /// Captured init-frame `rootKey` bytes (base64-decoded). Set after the
     /// handshake completes; nil if no init frame was received.
     private(set) var receivedRootKey: Data?
-    /// Captured init-frame `masterKey` bytes, nil when the service sent a
-    /// rootkey-only frame.
-    private(set) var receivedMasterKey: Data?
+    /// Every frame the service sent, verbatim, in order. Read it only after
+    /// `waitForHandshake` or `waitForShutdown` has returned.
+    private(set) var receivedFrames: [String] = []
     /// Set when the service sends `{"type":"shutdown"}` after the handshake.
     private(set) var receivedShutdown = false
     private var handshakeComplete = DispatchSemaphore(value: 0)
@@ -112,6 +112,7 @@ final class MockBackend {
         // service stays in `.error` instead of being flipped back to
         // STARTED by a blind `ready`.
         let frameAfterStarted = MockNodeServer.receiveFramedMessage(fd: fd)
+        if let frame = frameAfterStarted { receivedFrames.append(frame) }
         if let frame = frameAfterStarted, frame.contains("\"error-native\"") {
             let (phase, message) = MockBackend.extractErrorNative(fromFrame: frame)
             let errorFrame =
@@ -122,7 +123,6 @@ final class MockBackend {
         }
         if let initFrame = frameAfterStarted {
             receivedRootKey = MockBackend.extractKey("rootKey", fromInitFrame: initFrame)
-            receivedMasterKey = MockBackend.extractKey("masterKey", fromInitFrame: initFrame)
         }
         MockNodeServer.sendFramedMessage(fd: fd, message: #"{"type":"ready"}"#)
         handshakeComplete.signal()
@@ -135,6 +135,7 @@ final class MockBackend {
         // STARTED is classified as unexpected (= ERROR).
         while true {
             guard let frame = MockNodeServer.receiveFramedMessage(fd: fd) else { return }
+            receivedFrames.append(frame)
             if frame.contains("\"shutdown\"") {
                 lock.lock()
                 receivedShutdown = true
