@@ -12,7 +12,7 @@ import io.sentry.protocol.SentryTransaction
 
 /**
  * Trims the fields sentry-android attaches to every event down to what each
- * privacy tier promises (docs/sentry-integration-plan.md §9b.3 / §9b.4).
+ * privacy tier promises (docs/SENTRY.md, "Context trimming on native events").
  *
  * The diagnostic (default) tier keeps coarse hardware identity plus OS
  * name/version and app id/version/build; the fingerprint-friendly extras
@@ -66,7 +66,7 @@ internal class TierScopeEventProcessor(
     }
 
     /**
-     * §9b.4: boot transactions stay always-on but carry only phase timings at
+     * Boot transactions stay always-on but carry only phase timings at
      * the diagnostic tier — `boot.kind` reveals foreground/background state
      * and span data (e.g. rootkey `generated`) is install-lifecycle shape.
      */

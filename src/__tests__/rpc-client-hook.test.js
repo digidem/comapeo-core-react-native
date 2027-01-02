@@ -15,11 +15,13 @@ function flushMicrotasks() {
 
 function setup({ debug, diagnosticsEnabled = true, sentryInitialized = true }) {
   let capturedHook;
+  let capturedTimeout;
+  let backendState = "STARTED";
+  const nativeListeners = {};
   const startSpan = jest.fn((_opts, cb) =>
     cb({ setAttribute: jest.fn(), setStatus: jest.fn() }),
   );
   const rpcClientMetric = jest.fn();
-  const rpcStatusFor = jest.fn((error) => (error ? "error" : "ok"));
   const captureException = jest.fn();
 
   jest.resetModules();
@@ -42,7 +44,10 @@ function setup({ debug, diagnosticsEnabled = true, sentryInitialized = true }) {
           debug,
         },
         postMessage: jest.fn(),
-        addListener: jest.fn(),
+        getState: () => backendState,
+        addListener: jest.fn((name, listener) => {
+          nativeListeners[name] = listener;
+        }),
         removeListener: jest.fn(),
       }),
     };
@@ -51,6 +56,7 @@ function setup({ debug, diagnosticsEnabled = true, sentryInitialized = true }) {
   jest.doMock("@comapeo/ipc/client.js", () => ({
     createComapeoCoreClient: (_port, opts) => {
       capturedHook = opts.onRequestHook;
+      capturedTimeout = opts.timeout;
       return {};
     },
     createComapeoServicesClient: () => ({}),
@@ -68,20 +74,45 @@ function setup({ debug, diagnosticsEnabled = true, sentryInitialized = true }) {
     startNewTrace: (cb) => cb(),
   }));
 
+  jest.doMock("react-native", () => ({ Platform: { OS: "android" } }));
+
   jest.doMock("../sentry-metrics", () => ({
     rpcClientMetric,
-    rpcStatusFor,
+    rpcStatusFor: jest.requireActual("../sentry-metrics").rpcStatusFor,
   }));
 
-  require("../ComapeoCoreModule");
+  const { rpcTimeoutDetails } = require("../ComapeoCoreModule");
   return {
+    rpcTimeoutDetails,
     capturedHook: () => capturedHook,
+    capturedTimeout: () => capturedTimeout,
+    setBackendState: (next) => {
+      backendState = next;
+      nativeListeners.stateChange?.({ state: next });
+    },
     startSpan,
     rpcClientMetric,
-    rpcStatusFor,
     captureException,
   };
 }
+
+// Shaped like rpc-reflector's TimeoutError.
+function timeoutError() {
+  return Object.assign(new Error("timed out"), {
+    name: "RpcTimeout",
+    code: "RPC_TIMEOUT",
+  });
+}
+
+describe("core RPC timeout", () => {
+  test("30s for every method except the project invite", () => {
+    const timeout = setup({ debug: false }).capturedTimeout();
+    expect(timeout(["$member", "invite"])).toBe(Infinity);
+    expect(timeout(["$member", "getMany"])).toBe(30_000);
+    expect(timeout(["invite", "accept"])).toBe(30_000);
+    expect(timeout(["listProjects"])).toBe(30_000);
+  });
+});
 
 describe("onRequestHook", () => {
   test("debug=false: records the metric, never starts a span", async () => {
@@ -108,15 +139,59 @@ describe("onRequestHook", () => {
     expect(rpcClientMetric.mock.calls[0][0]).toBe("someMethod");
   });
 
-  test("error path passes rpcStatusFor(error) through to the metric", async () => {
-    const { capturedHook, rpcClientMetric, rpcStatusFor } = setup({ debug: false });
-    const err = new Error("boom");
-    const next = jest.fn(() => Promise.reject(err));
-    capturedHook()({ method: ["someMethod"] }, next);
+  test("a timeout records the backend state and that it did not change", async () => {
+    const { capturedHook, rpcClientMetric, rpcTimeoutDetails } = setup({ debug: false });
+    const error = timeoutError();
+    capturedHook()({ method: ["someMethod"] }, () => Promise.reject(error));
     await flushMicrotasks();
 
-    expect(rpcStatusFor).toHaveBeenCalledWith(err);
+    expect(rpcClientMetric.mock.calls[0][1]).toBe("timeout");
+    expect(rpcClientMetric.mock.calls[0][3]).toEqual({
+      backend_state: "STARTED",
+      backend_state_changed: false,
+    });
+    // Kept against the error so a host capture of it can be tagged.
+    expect(rpcTimeoutDetails.get(error)).toEqual({
+      method: "someMethod",
+      backendState: "STARTED",
+      backendStateChanged: false,
+    });
+  });
+
+  test("a timeout records a state change that happened while the call was pending", async () => {
+    const { capturedHook, rpcClientMetric, rpcTimeoutDetails, setBackendState } = setup({
+      debug: true,
+    });
+    const error = timeoutError();
+    let reject;
+    capturedHook()(
+      { method: ["someMethod"] },
+      () => new Promise((_, rej) => (reject = rej)),
+    );
+    setBackendState("ERROR");
+    setBackendState("STARTED");
+    reject(error);
+    await flushMicrotasks();
+
+    expect(rpcClientMetric.mock.calls[0][3]).toEqual({
+      backend_state: "STARTED",
+      backend_state_changed: true,
+    });
+    expect(rpcTimeoutDetails.get(error)?.backendStateChanged).toBe(true);
+  });
+
+  test("a timeout error from the backend is not treated as an RPC timeout", async () => {
+    const { capturedHook, rpcClientMetric, rpcTimeoutDetails } = setup({ debug: false });
+    const error = Object.assign(new Error("sync timed out"), {
+      name: "SyncTimeoutError",
+      code: "SYNC_TIMEOUT_ERROR",
+    });
+    capturedHook()({ method: ["someMethod"] }, () => Promise.reject(error));
+    await flushMicrotasks();
+
     expect(rpcClientMetric.mock.calls[0][1]).toBe("error");
+    expect(rpcClientMetric.mock.calls[0][3]).toBeUndefined();
+    expect(rpcTimeoutDetails.has(error)).toBe(false);
   });
 
   test("debug=false: a rejecting RPC records the error metric but is never captured", async () => {

@@ -18,6 +18,7 @@ import * as Sentry from "@sentry/react-native";
 import {
   state,
   readSentryConfig,
+  rpcTimeoutDetails,
   readSentryPreferencesAtLaunch,
   readCurrentSentryPreferences,
   readRootUserIdNative,
@@ -347,7 +348,8 @@ export function initSentry(options: InitSentryOptions = {}): void {
   // PII scrubber — substring scan for rootKey + lat/lng markers across
   // every text field. Runs BEFORE any host `beforeSend` so a buggy or
   // malicious host never sees a raw payload.
-  const ourBeforeSend: BeforeSendHook = (event) => scrubEvent(event);
+  const ourBeforeSend: BeforeSendHook = (event, hint) =>
+    tagRpcTimeout(scrubEvent(event), hint);
   // URL-scrubbing breadcrumb hook: HTTP breadcrumbs reduced to
   // host-only so request paths/queries don't leak.
   const ourBeforeBreadcrumb: BeforeBreadcrumbHook = (crumb) =>
@@ -429,6 +431,21 @@ export function initSentry(options: InitSentryOptions = {}): void {
       globalScope.setTag(k, v);
     }
   }
+}
+
+/** Tags a captured RPC timeout error with the call that timed out. */
+function tagRpcTimeout(event: AnyEvent, hint: AnyHint): AnyEvent {
+  const error: unknown = hint?.originalException;
+  if (typeof error !== "object" || error === null) return event;
+  const details = rpcTimeoutDetails.get(error);
+  if (!details) return event;
+  event.tags = {
+    ...(event.tags as Record<string, unknown> | undefined),
+    [SentryTags.rpcMethod]: details.method,
+    [SentryTags.rpcBackendState]: details.backendState,
+    [SentryTags.rpcBackendStateChanged]: String(details.backendStateChanged),
+  };
+  return event;
 }
 
 function chainHook<T extends AnyEvent>(
