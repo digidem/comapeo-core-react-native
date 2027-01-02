@@ -23,8 +23,8 @@ import io.sentry.protocol.SentryTransaction
  *
  * Error and fatal events are exempt: full device context is most valuable
  * exactly when something crashed, so they keep the SDK's complete device/os/app
- * scope. Only `culture` (locale + timezone), a fingerprint surface with no
- * debugging value, is still dropped from them at the diagnostic tier.
+ * scope, `device.id`, `device.timezone` and `device.locale` included. Only the
+ * `culture` context is still dropped from them at the diagnostic tier.
  */
 internal class TierScopeEventProcessor(
     private val applicationUsageData: Boolean,

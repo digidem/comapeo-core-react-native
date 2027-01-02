@@ -16,8 +16,8 @@ import Sentry
 ///
 /// Error and fatal events are exempt: full device context is most valuable
 /// exactly when something crashed, so they keep the SDK's complete
-/// device/os/app scope. Only `culture` (locale + timezone), a fingerprint
-/// surface with no debugging value, is still dropped from them at diagnostic.
+/// device/os/app scope, `app.device_app_hash` and `device.locale` included.
+/// Only the `culture` context is still dropped from them at diagnostic.
 enum SentryScopeTier {
     private static let deviceKeysDiagnostic: Set<String> = [
         "manufacturer", "brand", "model", "model_id", "family", "arch", "archs",
