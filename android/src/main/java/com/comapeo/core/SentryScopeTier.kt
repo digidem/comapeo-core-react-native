@@ -26,7 +26,7 @@ import io.sentry.protocol.SentryTransaction
  * scope, `device.id`, `device.timezone` and `device.locale` included. Only the
  * `culture` context is still dropped from them at the diagnostic tier.
  */
-internal class TierScopeEventProcessor(
+internal class SentryScopeTier(
     private val applicationUsageData: Boolean,
 ) {
 

@@ -3,7 +3,7 @@ import Sentry
 
 /// Trims the fields sentry-cocoa attaches to every event down to what each
 /// privacy tier promises (docs/SENTRY.md, "Context trimming on native events").
-/// Mirror of Android's `TierScopeEventProcessor`.
+/// Mirror of Android's `SentryScopeTier`.
 ///
 /// The diagnostic (default) tier keeps coarse hardware identity plus OS
 /// name/version and app id/version/build; the fingerprint-friendly extras

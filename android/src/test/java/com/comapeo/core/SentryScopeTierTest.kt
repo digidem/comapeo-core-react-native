@@ -19,14 +19,14 @@ import org.junit.Test
 import java.util.TimeZone
 
 /**
- * Pure-function tests for [TierScopeEventProcessor] — the per-tier field
+ * Pure-function tests for [SentryScopeTier] — the per-tier field
  * split and the boot-transaction slimming (docs/SENTRY.md, "Context trimming
  * on native events").
  */
 class SentryScopeTierTest {
 
-    private val diagnostic = TierScopeEventProcessor(applicationUsageData = false)
-    private val usage = TierScopeEventProcessor(applicationUsageData = true)
+    private val diagnostic = SentryScopeTier(applicationUsageData = false)
+    private val usage = SentryScopeTier(applicationUsageData = true)
 
     // ── Device context ──────────────────────────────────────────────
 
@@ -113,13 +113,13 @@ class SentryScopeTierTest {
     fun bucketStorageSizeRoundsUpToStandardSizes() {
         val gb = 1L shl 30
         // Buckets start at 8 GB — 8/16 GB devices are still in the field.
-        assertEquals(8 * gb, TierScopeEventProcessor.bucketStorageSize(1))
-        assertEquals(8 * gb, TierScopeEventProcessor.bucketStorageSize(8 * gb))
-        assertEquals(16 * gb, TierScopeEventProcessor.bucketStorageSize(8 * gb + 1))
-        assertEquals(32 * gb, TierScopeEventProcessor.bucketStorageSize(32 * gb))
-        assertEquals(64 * gb, TierScopeEventProcessor.bucketStorageSize(32 * gb + 1))
-        assertEquals(256 * gb, TierScopeEventProcessor.bucketStorageSize(238 * gb))
-        assertEquals(1024 * gb, TierScopeEventProcessor.bucketStorageSize(4096 * gb))
+        assertEquals(8 * gb, SentryScopeTier.bucketStorageSize(1))
+        assertEquals(8 * gb, SentryScopeTier.bucketStorageSize(8 * gb))
+        assertEquals(16 * gb, SentryScopeTier.bucketStorageSize(8 * gb + 1))
+        assertEquals(32 * gb, SentryScopeTier.bucketStorageSize(32 * gb))
+        assertEquals(64 * gb, SentryScopeTier.bucketStorageSize(32 * gb + 1))
+        assertEquals(256 * gb, SentryScopeTier.bucketStorageSize(238 * gb))
+        assertEquals(1024 * gb, SentryScopeTier.bucketStorageSize(4096 * gb))
     }
 
     // ── Errors keep the full native scope ───────────────────────────

@@ -52,7 +52,7 @@ object SentryFgsBridge {
     /** Idempotent. Caller must pass a non-null `SentryConfig`; skip the call
      *  entirely when `loadFromManifest` returns null. `userId` is the derived
      *  Sentry user.id (monthly or permanent hash — never the root ID).
-     *  `applicationUsageData` selects the scope tier (see TierScopeEventProcessor). */
+     *  `applicationUsageData` selects the scope tier (see SentryScopeTier). */
     @JvmStatic
     @JvmOverloads
     fun init(
@@ -127,7 +127,7 @@ object SentryFgsBridge {
     /** Hooks, not event processors: a processor added in the init callback
      *  runs before sentry-android fills in device/os/app, so it trims nothing. */
     internal fun installBeforeSendHooks(options: SentryOptions, applicationUsageData: Boolean) {
-        val tier = TierScopeEventProcessor(applicationUsageData)
+        val tier = SentryScopeTier(applicationUsageData)
         options.setBeforeSend { event, _ ->
             NormalizeDeviceFamily.normalize(event)
             tier.process(event)
