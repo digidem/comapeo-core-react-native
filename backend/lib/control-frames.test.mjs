@@ -11,6 +11,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { masterKeyFrame } from "./master-key-frame.js";
@@ -26,6 +27,10 @@ import { delay, waitFor } from "./test-helpers.mjs";
  * @property {{ masterKeyHex?: string, envelope?: unknown }} [from]
  * @property {unknown} [frame]
  * @property {string} [raw]
+ * @property {string} [note]
+ * @property {unknown} [decoded]
+ * @property {unknown} [decodedKotlin]
+ * @property {unknown} [decodedSwift]
  * @typedef {object} NativeToNodeCase
  * @property {string} name
  * @property {boolean} [sent] Native really sends this frame.
@@ -45,12 +50,9 @@ import { delay, waitFor } from "./test-helpers.mjs";
 /** @type {{ types: { nativeToNode: string[], nodeToNative: string[] }, nodeToNative: NodeToNativeCase[], nativeToNode: NativeToNodeCase[] }} */
 const fixtures = JSON.parse(
   readFileSync(
-    new URL(
-      "../../test-support/protocol/control-frames.json",
-      import.meta.url,
-    ),
-    "utf8",
-  ),
+    new URL("../../test-support/protocol/control-frames.json", import.meta.url),
+    "utf8"
+  )
 );
 
 const LOADER = fileURLToPath(new URL("../loader.mjs", import.meta.url));
@@ -69,6 +71,35 @@ const BUILT_IN_LIB = {
 /** Frames `index.js` sends itself; the boot tests below compare them. */
 const SENT_BY_INDEX = ["started", "ready", "stopping", "error"];
 
+const CASE_KEYS = ["name", "frame", "raw", "sent", "from", "note"];
+const NODE_TO_NATIVE_KEYS = [
+  ...CASE_KEYS,
+  "decoded",
+  "decodedKotlin",
+  "decodedSwift",
+  "acceptedKeyHex",
+];
+const NATIVE_TO_NODE_KEYS = [...CASE_KEYS, "node"];
+const OUTCOME_KEYS = [
+  "outcome",
+  "rootKeyHex",
+  "masterKeyHex",
+  "masterKeyWarning",
+  "derivesMasterKeyHex",
+  "phase",
+  "message",
+];
+
+/**
+ * @param {object} value
+ * @param {string[]} allowed
+ * @param {string} where
+ */
+function assertKnownKeys(value, allowed, where) {
+  const unknown = Object.keys(value).filter((key) => !allowed.includes(key));
+  assert.deepEqual(unknown, [], `${where}: unknown keys`);
+}
+
 /** @param {NodeToNativeCase | NativeToNodeCase} fixtureCase */
 const wireText = (fixtureCase) =>
   fixtureCase.raw ?? JSON.stringify(fixtureCase.frame);
@@ -85,7 +116,7 @@ const typeOf = (fixtureCase) =>
  */
 function sentFrame(type) {
   const matches = fixtures.nodeToNative.filter(
-    (c) => c.sent && typeOf(c) === type,
+    (c) => c.sent && typeOf(c) === type
   );
   assert.equal(matches.length, 1, `one sent "${type}" fixture`);
   return /** @type {Frame} */ (matches[0].frame);
@@ -114,7 +145,7 @@ async function bootBackend(t) {
       "",
       "",
     ],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "pipe", "pipe"] }
   );
   let output = "";
   child.stdout.on("data", (chunk) => (output += chunk));
@@ -163,7 +194,9 @@ async function bootBackend(t) {
     exit: () =>
       Promise.race([
         exited,
-        delay(EXIT_TIMEOUT_MS).then(() => {
+        // Unreferenced, so the timer does not hold the test process open
+        // once the backend has exited.
+        sleep(EXIT_TIMEOUT_MS, undefined, { ref: false }).then(() => {
           throw new Error(`backend still running\n${output}`);
         }),
       ]),
@@ -190,6 +223,49 @@ async function connectWhenBound(path) {
   }
 }
 
+test("fixture cases are shaped as the README documents", () => {
+  assertKnownKeys(fixtures, ["types", "nodeToNative", "nativeToNode"], "file");
+  assert.ok(fixtures.nodeToNative.length > 0, "nodeToNative cases");
+  assert.ok(fixtures.nativeToNode.length > 0, "nativeToNode cases");
+
+  for (const fixtureCase of [
+    ...fixtures.nodeToNative,
+    ...fixtures.nativeToNode,
+  ]) {
+    assert.equal(
+      "frame" in fixtureCase,
+      !("raw" in fixtureCase),
+      `${fixtureCase.name}: one of "frame" or "raw"`
+    );
+  }
+  for (const fixtureCase of fixtures.nodeToNative) {
+    const { name } = fixtureCase;
+    assertKnownKeys(fixtureCase, NODE_TO_NATIVE_KEYS, name);
+    const perLanguage =
+      "decodedKotlin" in fixtureCase || "decodedSwift" in fixtureCase;
+    if (!perLanguage) {
+      assert.ok("decoded" in fixtureCase, `${name}: needs "decoded"`);
+      continue;
+    }
+    assert.ok(
+      "decodedKotlin" in fixtureCase &&
+        "decodedSwift" in fixtureCase &&
+        !("decoded" in fixtureCase),
+      `${name}: needs decodedKotlin and decodedSwift, and no "decoded"`
+    );
+    assert.ok(fixtureCase.note, `${name}: a disagreement needs a note`);
+  }
+  for (const fixtureCase of fixtures.nativeToNode) {
+    const { name, node } = fixtureCase;
+    assertKnownKeys(fixtureCase, NATIVE_TO_NODE_KEYS, name);
+    assertKnownKeys(node, OUTCOME_KEYS, `${name}: node`);
+    if (node.outcome === "fatal") {
+      assert.ok(node.phase, `${name}: a fatal outcome names its phase`);
+      assert.ok(node.message, `${name}: a fatal outcome names its message`);
+    }
+  }
+});
+
 test("fixtures name a sent example for every frame type", () => {
   for (const [direction, cases] of /** @type {const} */ ([
     ["nodeToNative", fixtures.nodeToNative],
@@ -199,22 +275,22 @@ test("fixtures name a sent example for every frame type", () => {
     assert.deepEqual(
       [...sent].toSorted(),
       fixtures.types[direction].toSorted(),
-      `${direction} cases marked "sent"`,
+      `${direction} cases marked "sent"`
     );
   }
 });
 
-test("every frame type the backend sends is compared with its fixture", () => {
+test("every backend frame type is listed for the lib/ comparison or the boot tests", () => {
   assert.deepEqual(
     [...Object.keys(BUILT_IN_LIB), ...SENT_BY_INDEX].toSorted(),
-    fixtures.types.nodeToNative.toSorted(),
+    fixtures.types.nodeToNative.toSorted()
   );
 });
 
 test("frames built in lib/ equal their fixtures", async (t) => {
   for (const [type, build] of Object.entries(BUILT_IN_LIB)) {
     const fixtureCase = fixtures.nodeToNative.find(
-      (c) => c.sent && typeOf(c) === type,
+      (c) => c.sent && typeOf(c) === type
     );
     assert.ok(fixtureCase?.from, `sent "${type}" fixture with a "from"`);
     await t.test(fixtureCase.name, () => {
@@ -223,34 +299,33 @@ test("frames built in lib/ equal their fixtures", async (t) => {
   }
 });
 
-test("the master-key frame the backend sends is accepted back on an init frame", () => {
-  const { masterKey } = sentFrame("master-key");
-  const cachedInit = fixtures.nativeToNode.find(
-    (c) => c.sent && c.node.masterKeyHex,
+test("parseInit accepts back the master-key frame the backend builds", () => {
+  const masterKeyCase = fixtures.nodeToNative.find(
+    (c) => c.sent && typeOf(c) === "master-key"
   );
-  assert.ok(cachedInit, "a sent init fixture carrying a master key");
-  assert.equal(
-    /** @type {Frame} */ (cachedInit.frame).masterKey,
+  const masterKeyHex = masterKeyCase?.from?.masterKeyHex;
+  assert.ok(masterKeyHex, "a sent master-key fixture with its key");
+  const [sentInit] = casesWithOutcome("init").filter((c) => c.sent);
+
+  const { masterKey } = masterKeyFrame(Buffer.from(masterKeyHex, "hex"));
+  const result = parseInit({
+    .../** @type {Frame} */ (sentInit.frame),
     masterKey,
-    "the init fixture carries the master-key fixture's key",
-  );
+  });
+
+  if (result.ok === false) assert.fail(result.error.message);
+  assert.equal(result.masterKeyWarning, undefined);
+  assert.equal(result.masterKey?.toString("hex"), masterKeyHex);
 });
 
-test("parseInit reads every init fixture as the fixture says", async (t) => {
-  const initCases = fixtures.nativeToNode.filter(
-    (c) => c.raw === undefined && typeOf(c) === "init",
-  );
+// The fatal init fixtures are checked against the booted backend below.
+test("parseInit reads every accepted init fixture as the fixture says", async (t) => {
+  const initCases = casesWithOutcome("init");
   assert.ok(initCases.length > 0);
   for (const { name, frame, node } of initCases) {
     await t.test(name, () => {
       const result = parseInit(/** @type {Record<string, unknown>} */ (frame));
-      if (node.outcome === "fatal") {
-        // `=== true`, not `ok`: truthiness doesn't narrow a JSDoc union.
-        if (result.ok === true) assert.fail("expected a parse failure");
-        assert.ok(result.error.message.includes(node.message ?? ""));
-        return;
-      }
-      assert.equal(node.outcome, "init");
+      // `=== false`, not `!ok`: truthiness doesn't narrow a JSDoc union.
       if (result.ok === false) assert.fail(result.error.message);
       assert.equal(result.rootKey.toString("hex"), node.rootKeyHex);
       assert.equal(result.masterKey?.toString("hex"), node.masterKeyHex);
@@ -259,65 +334,73 @@ test("parseInit reads every init fixture as the fixture says", async (t) => {
   }
 });
 
-test("booted backend: a sent init fixture is answered with the fixture frames", { concurrency: true }, async (t) => {
-  const sentInits = casesWithOutcome("init").filter((c) => c.sent);
-  assert.ok(sentInits.length > 0);
-  await Promise.all(
-    sentInits.map((fixtureCase) =>
-      t.test(fixtureCase.name, async (t) => {
-        const backend = await bootBackend(t);
-        await backend.frame("started");
-        backend.send(wireText(fixtureCase));
-        await backend.frame("ready");
-        const { derivesMasterKeyHex } = fixtureCase.node;
-        if (derivesMasterKeyHex) {
-          assert.equal(
-            sentFrame("master-key").masterKey,
-            Buffer.from(derivesMasterKeyHex, "hex").toString("base64"),
-            "the master-key fixture is the key this root key derives",
+test(
+  "booted backend: a sent init fixture is answered with the fixture frames",
+  { concurrency: true },
+  async (t) => {
+    const sentInits = casesWithOutcome("init").filter((c) => c.sent);
+    assert.ok(sentInits.length > 0);
+    await Promise.all(
+      sentInits.map((fixtureCase) =>
+        t.test(fixtureCase.name, async (t) => {
+          const backend = await bootBackend(t);
+          await backend.frame("started");
+          backend.send(wireText(fixtureCase));
+          await backend.frame("ready");
+          const { derivesMasterKeyHex } = fixtureCase.node;
+          if (derivesMasterKeyHex) {
+            assert.equal(
+              sentFrame("master-key").masterKey,
+              Buffer.from(derivesMasterKeyHex, "hex").toString("base64"),
+              "the master-key fixture is the key this root key derives"
+            );
+          }
+          assert.deepEqual(backend.received, [
+            sentFrame("started"),
+            ...(derivesMasterKeyHex ? [sentFrame("master-key")] : []),
+            sentFrame("ready"),
+          ]);
+        })
+      )
+    );
+  }
+);
+
+test(
+  "booted backend: every fatal fixture is answered with an error frame",
+  { concurrency: true },
+  async (t) => {
+    const errorFixture = sentFrame("error");
+    const fatalCases = casesWithOutcome("fatal");
+    assert.ok(fatalCases.length > 0);
+    await Promise.all(
+      fatalCases.map((fixtureCase) =>
+        t.test(fixtureCase.name, async (t) => {
+          const backend = await bootBackend(t);
+          await backend.frame("started");
+          backend.send(wireText(fixtureCase));
+          await backend.frame("error");
+
+          assert.equal(backend.received.length, 2, backend.output());
+          const error = backend.received[1];
+          assert.equal(error.phase, fixtureCase.node.phase);
+          assert.ok(
+            String(error.message).includes(String(fixtureCase.node.message)),
+            `message was ${error.message}`
           );
-        }
-        assert.deepEqual(backend.received, [
-          sentFrame("started"),
-          ...(derivesMasterKeyHex ? [sentFrame("master-key")] : []),
-          sentFrame("ready"),
-        ]);
-      }),
-    ),
-  );
-});
-
-test("booted backend: every fatal fixture is answered with an error frame", { concurrency: true }, async (t) => {
-  const errorFixture = sentFrame("error");
-  const fatalCases = casesWithOutcome("fatal");
-  assert.ok(fatalCases.length > 0);
-  await Promise.all(
-    fatalCases.map((fixtureCase) =>
-      t.test(fixtureCase.name, async (t) => {
-        const backend = await bootBackend(t);
-        await backend.frame("started");
-        backend.send(wireText(fixtureCase));
-        await backend.frame("error");
-
-        assert.equal(backend.received.length, 2, backend.output());
-        const error = backend.received[1];
-        assert.equal(error.phase, fixtureCase.node.phase);
-        assert.ok(
-          String(error.message).includes(fixtureCase.node.message ?? ""),
-          `message was ${error.message}`,
-        );
-        assert.deepEqual(
-          Object.keys(error).toSorted(),
-          Object.keys(errorFixture).toSorted(),
-        );
-        for (const [field, value] of Object.entries(error)) {
-          assert.equal(typeof value, typeof errorFixture[field], field);
-        }
-        assert.equal(await backend.exit(), 1);
-      }),
-    ),
-  );
-});
+          assert.deepEqual(
+            Object.keys(error).toSorted(),
+            Object.keys(errorFixture).toSorted()
+          );
+          for (const [field, value] of Object.entries(error)) {
+            assert.equal(typeof value, typeof errorFixture[field], field);
+          }
+          assert.equal(await backend.exit(), 1);
+        })
+      )
+    );
+  }
+);
 
 test("booted backend: ignored and unparseable fixtures change nothing, then shutdown is answered with stopping", async (t) => {
   const harmless = [

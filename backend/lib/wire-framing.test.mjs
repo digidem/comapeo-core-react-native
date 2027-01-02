@@ -13,8 +13,8 @@ import { connectedSocketPair, waitFor } from "./test-helpers.mjs";
 const fixtures = JSON.parse(
   readFileSync(
     new URL("../../test-support/protocol/wire-framing.json", import.meta.url),
-    "utf8",
-  ),
+    "utf8"
+  )
 );
 
 for (const { name, payloads, hex } of fixtures.streams) {
@@ -56,14 +56,23 @@ for (const { name, payloads, hex } of fixtures.streams) {
       });
       assert.deepEqual(
         received,
-        payloads.map((payload) => JSON.parse(payload)),
+        payloads.map((payload) => JSON.parse(payload))
       );
     });
   }
 }
 
-test("fixture payloads are spelled the way JSON.stringify spells them", () => {
-  for (const { name, payloads } of fixtures.streams) {
+test("fixture streams use only the documented keys, with payloads spelled the way JSON.stringify spells them", () => {
+  assert.deepEqual(Object.keys(fixtures), ["streams"]);
+  assert.ok(fixtures.streams.length > 0, "streams");
+  for (const stream of fixtures.streams) {
+    const { name, payloads } = stream;
+    assert.deepEqual(
+      Object.keys(stream).toSorted(),
+      ["hex", "name", "payloads"],
+      name
+    );
+    assert.ok(payloads.length > 0, `${name}: payloads`);
     for (const payload of payloads) {
       assert.equal(JSON.stringify(JSON.parse(payload)), payload, name);
     }
