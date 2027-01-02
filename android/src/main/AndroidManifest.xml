@@ -21,8 +21,8 @@
 
         `dataExtractionRules` (Android 12+) and `fullBackupContent` (older)
         keep the root key envelope and the backend's data out of cloud
-        backup and device-to-device transfer: the key cannot be decrypted
-        on another device, and the data cannot be opened without it.
+        backup and device-to-device transfer; docs/KEY-STORAGE.md
+        ("Backups, restores and reinstalls") says why.
 
         A host app that declares either attribute gets a manifest-merger
         error on purpose, so the exclusions are never lost silently. See

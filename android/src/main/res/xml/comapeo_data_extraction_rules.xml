@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Android 12+. The keys cannot be decrypted on another device, and the
-  backend's data cannot be opened without them, so neither is backed up or
-  transferred. Keep both sections and comapeo_backup_rules.xml in step;
+  Android 12+. Keep both sections and comapeo_backup_rules.xml in step;
   docs/KEY-STORAGE.md ("Backups, restores and reinstalls") explains each entry.
 -->
 <data-extraction-rules>

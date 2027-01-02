@@ -20,12 +20,13 @@ and `ios/RootKeyStore.swift` (storage), the two `NodeJSService` files
 - **Never generate a root key when one exists but cannot be read.** Every
   read failure throws. Generation happens only when the store reports that
   no root key exists.
-- **Never generate a root key when the backend's data exists.** Data with
-  no key means the key was lost, and the boot fails with phase
-  `rootkey-missing`. See "When the root key is missing".
-- **Never back up or transfer the backend's data.** It cannot be opened
-  without the root key, which stays on the device. A directory the backend
-  writes under the data directory must be added to both Android rules files.
+- **Never generate a root key when the backend's data exists, or when that
+  cannot be checked.** Data with no key means the key was lost, and the boot
+  fails with phase `rootkey-missing`. See "When the root key is missing".
+- **Never back up or transfer the backend's data.** Without the root key,
+  which stays on the device, its projects cannot be opened. A directory the
+  backend writes under the data directory must be added to both Android
+  rules files.
 - **Never delete the legacy `expo-secure-store` entry** on Android. It is
   the only on-device copy if the module's own store is lost or corrupted.
 - **The master key is a disposable cache.** Any problem with it is logged
@@ -83,7 +84,7 @@ with the same list under `cloud-backup` and `device-transfer`) and
 |---|---|
 | `shared_prefs/comapeo-core.xml` | The key envelopes. The wrapper key never leaves the device, so they cannot be decrypted anywhere else. |
 | `shared_prefs/SecureStore.xml` | The `expo-secure-store` file holding the legacy root key. Its Keystore key does not travel either, and a restored entry that cannot be decrypted would fail every boot with phase `rootkey`. |
-| `files/sqlite-dbs` | Databases, including project keys encrypted under the root key. |
+| `files/sqlite-dbs` | The databases, which hold the project keys encrypted under a key derived from the root key. |
 | `files/core-storage` | Hypercore storage for every project, including media. Written under the old device's identity. |
 | `files/maps` | The custom background map. Not tied to the identity, but it can be hundreds of megabytes and the user can import it again. |
 | `files/nodejs-project` | The backend's code, copied out of the APK again whenever it is missing. |
@@ -122,11 +123,19 @@ What the user sees afterwards:
 
 - **Neither key nor data arrives** (the expected case on both platforms): a
   first launch. The app generates a new root key and is a new device.
-- **The key arrives without the data** (iOS, restoring a backup onto the
-  same phone; also any iOS reinstall, because Keychain items survive
-  uninstalling the app): the same device identity with no projects.
+- **The key arrives without the data** (iOS, erasing a phone and restoring
+  its own backup; also any iOS reinstall, because Keychain items survive
+  uninstalling the app): the same device identity with no projects. See the
+  known limitation below.
 - **The data arrives without the key**: the boot fails with
   `rootkey-missing`. See "When the root key is missing".
+
+**Known limitation.** A device that keeps its key but loses its data has its
+old identity and empty storage. `@comapeo/core` derives the keys of the
+hypercores (append-only logs) a device writes to from the root key and the
+project key, so if that device is invited back to a project it was in, it
+writes from the start of the same hypercores that other devices already hold
+entries from. What this does to sync has not been tested.
 
 ## Loading the root key
 
@@ -175,24 +184,35 @@ instead of generating: `RootKeyMissingException` on Android,
 `RootKeyError.missingWithBackendData` on iOS. Nothing is written, so every
 later boot fails the same way.
 
+Only a directory that does not exist, or exists and is empty, counts as no
+data. If it exists but cannot be listed, the store throws with phase
+`rootkey` and a message saying the data directory could not be read, and the
+next boot checks again.
+
 The check cannot fail a real first launch. The backend creates `sqlite-dbs`
 only after it has received the root key on the `init` frame, and native
-sends that frame only after the key is stored and read back. So a process
-killed at any point during first launch leaves either no key and no
-databases (the next boot generates), or a stored key (the next boot loads
-it). An empty `sqlite-dbs` directory counts as no data.
+sends that frame only after the key is stored. So a process killed at any
+point during first launch leaves either no key and no databases (the next
+boot generates), or a stored key (the next boot loads it).
 
-Backup and transfer exclude the backend's data so that an ordinary restore
-or phone upgrade does not end here; see "Backups, restores and reinstalls".
-What is left is the abnormal: a key store wiped while the data stayed, or
-data copied onto the device by a route that ignores the exclusions.
+Backup and transfer exclude the backend's data, so an ordinary restore or
+phone upgrade does not end here. What is left is a key store wiped while the
+data stayed, or data copied onto the device by a route that ignores the
+exclusions.
 
-The module has no way to recover from this state. The databases are
-encrypted under keys derived from the lost root key, so the projects in
-them cannot be opened by any key the device can produce. The host app can
-only tell the user, and the only way to use the app on that device again is
-to clear the app's data (on iOS, delete and reinstall) and start as a new
-device.
+The module cannot recover. Without the root key:
+
+- **The projects cannot be opened, written to or synced.** The project keys
+  are stored encrypted under a key derived from the root key, and the
+  hypercore storage in `core-storage`, which includes photos and audio, is
+  encrypted under the project keys.
+- **The SQLite databases can still be read.** They are not encrypted, and
+  hold the project names and the indexed copy of each project's records
+  (observations, tracks and so on).
+
+Clearing the app's data (on iOS, deleting and reinstalling the app) lets the
+device start again as a new one, and destroys anything on it that had not
+synced to another device.
 
 The name `sqlite-dbs` is duplicated from `backend/lib/create-comapeo.js` in
 both stores; the three must stay the same.
@@ -362,9 +382,11 @@ and logs pick them up easily. See [DECISIONS.md](./DECISIONS.md).
 `android/src/androidTest/.../RootKeyStoreTest.kt` runs the store against a
 real Android Keystore, including legacy migration, recovery, the cache and
 the missing-key check. `ios/Tests/RootKeyStoreTests.swift` covers the iOS
-store: the cache and the missing-key check. `BackupRulesTest.kt` checks that
-the installed manifest points at the module's rules and that every section
-excludes each path; `NodeJSServiceTests.swift` checks the iOS flag.
+store: the cache and the missing-key check. `RootKeyErrorInfoTest.kt` and
+`ios/Tests/NodeJSServiceTests.swift` check that the service reports
+`rootkey-missing`. `BackupRulesTest.kt` checks that the installed manifest
+points at the module's rules and that every section excludes each path;
+`NodeJSServiceTests.swift` checks the iOS flag.
 `MasterKeyFrameTest.kt`, `ios/Tests/NodeJSServiceTests.swift` and the
 backend's `parse-init`, `master-key-frame` and `create-key-manager` tests
 cover the frames; `master-key-frame.test.mjs` pins the outbound encoding

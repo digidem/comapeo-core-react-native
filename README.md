@@ -209,13 +209,14 @@ the app or prompt the user for you. What a host app can do is:
    launches and, after a few, show a screen that tells the user to contact
    support, rather than asking them to relaunch again.
 4. Treat `errorPhase === "rootkey-missing"` as permanent from the first
-   time you see it. The app's data is on the device but the key that
-   unlocks it is not. The module keeps its data out of backups and device
-   transfers so that a restore does not cause this, but it can still happen
-   if the data reaches a device some other way. Relaunching never fixes it
-   and the existing projects cannot be opened. Tell the user so; the only way forward on
-   that device is to clear the app's data (on iOS, delete and reinstall the
-   app), which starts again as a new device.
+   time you see it: relaunching never fixes it. The module's data is on the
+   device but its root key is not, so the existing projects cannot be
+   opened or synced. Clearing the app's data (on iOS, deleting and
+   reinstalling the app) starts again as a new device, but it destroys
+   everything on the device that has not synced to another one, so send the
+   user to support before offering it.
+   [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md#when-the-root-key-is-missing)
+   says what can still be read without the key.
 
 How it plays out differs by platform:
 
@@ -568,11 +569,13 @@ layer land in the same release.
 ## Backups and device transfer
 
 The module keeps the root key and all of the backend's data out of cloud
-backups and device-to-device transfers, on both platforms. The data cannot be
-opened without the root key, and the root key never leaves the device. So
-after a restore or a move to a new phone your app starts as a new device with
-no projects, and the user gets their data back by being invited to their
-projects again and syncing. [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md#backups-restores-and-reinstalls)
+backups and device-to-device transfers, on both platforms. The root key never
+leaves the device, and without it the projects in the data cannot be opened.
+So after a restore or a move to a new phone the module starts as a new device
+with no projects, and the user gets their data back by being invited to their
+projects again and syncing. The module does not change how your app's own
+storage is backed up, so that may still arrive on the new phone.
+[`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md#backups-restores-and-reinstalls)
 lists what is excluded and what each backup route carries.
 
 On iOS there is nothing to configure.

@@ -157,16 +157,24 @@ or new phone starts as a new device; data reaches it by sync. January 2027.
 
 **Why.** The root key cannot leave the device: on Android its wrapper key is
 bound to the Keystore, on iOS the Keychain item is `ThisDeviceOnly`. The
-databases and project keys are encrypted under keys derived from it, so a
-backup of the data alone restores files no device can open, and the boot
-then fails with `rootkey-missing` on an ordinary phone upgrade. Excluding
-the data leaves that error for abnormal cases. The paths and what each
-backup route carries are in
+project keys are encrypted under a key derived from it, so a backup of the
+data alone restores projects no device can open or sync, and the boot then
+fails with `rootkey-missing` on an ordinary phone upgrade. Excluding the
+data leaves that error for abnormal cases. The paths and what each backup
+route carries are in
 [KEY-STORAGE.md](./KEY-STORAGE.md#backups-restores-and-reinstalls).
 
 **Rejected.** Letting the data travel and generating a new root key when
-the old one is missing, which is what happened before: the new identity
-cannot decrypt the project keys, so the data is present but unusable.
+the old one is missing: the new identity cannot decrypt the project keys, so
+the data is present but unusable.
+
+**Known limitation.** On iOS, erasing a phone and restoring its own backup
+brings back the Keychain item without the data, so the device keeps its
+identity with empty storage. `@comapeo/core` derives the keys of the
+hypercores a device writes to from the root key and the project key, so a
+device invited back to a project it was in writes from the start of the same
+hypercores that other devices already hold entries from. What this does to
+sync has not been tested.
 
 **What would change it.** A recovery path in which the user enters their
 root key, encoded as base32 characters, on the new device. The project

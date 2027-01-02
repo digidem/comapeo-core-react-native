@@ -240,8 +240,7 @@ class NodeJSService {
         deleteSocketFiles()
     }
 
-    /// The data cannot be opened without the root key, which never leaves the
-    /// device. Set on every launch: the flag is lost if the directory is recreated.
+    /// Set on every launch: the flag is lost if the directory is recreated.
     private func excludeStorageFromBackup() {
         var url = URL(fileURLWithPath: privateStorageDir, isDirectory: true)
         var values = URLResourceValues()
