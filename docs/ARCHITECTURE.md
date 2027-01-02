@@ -78,6 +78,32 @@ does anything, so Node does not start for a launch that stays in the
 background. It keeps running when the app is backgrounded. The only stop is
 in `applicationWillTerminate`, which iOS rarely calls.
 
+**The HTTP servers stop listening in the background.** iOS can take away the
+listening TCP sockets of a suspended app (an app in the background that iOS
+has paused; see
+[TN2277](https://developer.apple.com/library/archive/technotes/tn2277/_index.html)).
+The process and the Unix sockets survive, but the servers would refuse every
+connection after the app returned. So `AppLifecycleDelegate` sends a
+`background` frame on `applicationDidEnterBackground` and a `foreground` frame
+on `applicationWillEnterForeground`, and `backend/lib/listener-lifecycle.js`
+closes and reopens the listeners of core's blob and icon server and of the map
+server (its loopback and peer-sharing ports):
+
+- While backgrounded, requests and transfers already in progress carry on.
+  Idle keep-alive connections are closed and new connections are refused.
+- `foreground` listens again on the same ports, so URLs that JS holds stay
+  valid. It also rebinds a server that only started listening after the app
+  was backgrounded.
+- If another process took a port in the meantime, the server moves to a
+  random port and the backend reports a warning to Sentry. Nothing tells JS:
+  blob and icon URLs it already holds point at the old port.
+  `mapServer.getBaseUrl()` returns the new one.
+- Once `shutdown` arrives, later `background` and `foreground` frames are
+  ignored, so a closing server is never reopened.
+
+Core's peer-discovery server (the TCP server other devices connect to for
+sync) is a separate listener and is not handled here.
+
 ### Where files live
 
 | | Android | iOS |
@@ -126,6 +152,7 @@ new frame type must be added to both parsers.
 | `sentry-event`, `sentry-envelope` | Node → all | Backend telemetry for the native Sentry SDK (see [`SENTRY.md`](./SENTRY.md)). |
 | `shutdown` | native → Node | Close everything and let Node exit. |
 | `error-native` | native → Node | Native has failed (root key, startup timeout). Node re-sends it as `error` and exits. |
+| `background`, `foreground` | native → Node | iOS only. The app has entered the background, or is about to return. Node closes and reopens its HTTP listeners (see [iOS: a thread in the app](#ios-a-thread-in-the-app)). |
 
 On Android two clients connect: the service, which sends `init` and
 `shutdown`, and the main app process, which only listens. `master-key`
@@ -476,6 +503,7 @@ One line per tracked file of the module itself: `src/`, `backend/`,
 - `lib/master-key-frame.js`: encodes the `master-key` frame.
 - `lib/create-comapeo.js`: builds the `MapeoManager`.
 - `lib/create-map-server.js`: builds the `@comapeo/map-server` instance.
+- `lib/listener-lifecycle.js`: closes the HTTP listeners on `background` and reopens them on `foreground` (iOS).
 - `lib/default-online-style-url.js`: the map style used when the host sets none.
 - `lib/compile-cache.js`: writes V8's code cache to disk after `ready`.
 - `lib/sentry.js`: Sentry adapter: flag definitions, boot trace, spans, the RPC hook, captures.
@@ -535,7 +563,7 @@ JVM tests are in `android/src/test/`, on-device tests in
 - `Package.swift`, `Package.resolved`: a Swift package used only to run `Tests/` on macOS.
 - `NodeMobile.xcframework/`: headers and metadata for the Node runtime; the binary is downloaded.
 - `NodeMobileBridge.h`, `NodeMobileBridge.mm`: starts Node from Swift.
-- `AppLifecycleDelegate.swift`: owns `nodeService`; starts Node on foreground, stops it on terminate.
+- `AppLifecycleDelegate.swift`: owns `nodeService`; starts Node on foreground, sends `background` and `foreground`, stops Node on terminate.
 - `ComapeoCoreModule.swift`: the Expo module: RPC socket client, state events, native functions.
 - `NodeJSService.swift`: runs Node, drives the handshake, derives the state.
 - `NodeJSIPC.swift`: framed socket client with retry.
