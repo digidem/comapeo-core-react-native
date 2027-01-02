@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
+import java.io.File
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -39,7 +40,7 @@ data class RootKeyResult(val key: ByteArray, val generated: Boolean)
  * Logging is restricted to state strings; rootkey, master key, ciphertext, and
  * wrapper key are never logged.
  */
-class RootKeyStore(private val context: Context) {
+class RootKeyStore(private val context: Context, private val dataDir: File) {
 
     companion object {
         const val ROOTKEY_BYTE_LENGTH = 16
@@ -71,6 +72,12 @@ class RootKeyStore(private val context: Context) {
 
         private val lock = Any()
 
+        const val PHASE_ROOTKEY = "rootkey"
+        const val PHASE_ROOTKEY_MISSING = "rootkey-missing"
+
+        // Must match DB_DIR_NAME in backend/lib/create-comapeo.js.
+        const val DB_DIR_NAME = "sqlite-dbs"
+
         private const val LABEL_ROOTKEY = "rootkey"
         private const val LABEL_MASTERKEY = "masterkey"
 
@@ -89,7 +96,8 @@ class RootKeyStore(private val context: Context) {
     /**
      * Returns the 16-byte rootkey + whether this call generated it. Generates and
      * persists on first launch. Synchronous; safe to call from the FGS startup path.
-     * Throws on any failure that would risk silently fabricating a new identity.
+     * Throws on any failure that would risk silently fabricating a new identity,
+     * including [RootKeyMissingException] when no key exists but backend data does.
      */
     @Throws(RootKeyException::class)
     fun loadOrInitialize(): RootKeyResult = synchronized(lock) {
@@ -101,6 +109,11 @@ class RootKeyStore(private val context: Context) {
             log("RootKeyStore: migrated from expo-secure-store")
             metricCount(METRIC_LOAD, mapOf("outcome" to "migrated"))
             return RootKeyResult(it, generated = false)
+        }
+
+        if (hasBackendData()) {
+            metricCount(METRIC_LOAD, mapOf("outcome" to "missing"))
+            throw RootKeyMissingException()
         }
 
         log("RootKeyStore: generated for first install")
@@ -189,6 +202,11 @@ class RootKeyStore(private val context: Context) {
             }
         }
     }
+
+    // The backend creates its databases only after it receives the rootkey, so
+    // any entry here means a rootkey was stored on an earlier boot.
+    private fun hasBackendData(): Boolean =
+        File(dataDir, DB_DIR_NAME).list()?.isNotEmpty() == true
 
     private fun decodeMasterKey(raw: String, rootKeyFingerprint: ByteArray): ByteArray {
         val envelope = parseEnvelope(raw, LABEL_MASTERKEY)
@@ -519,8 +537,17 @@ class RootKeyStore(private val context: Context) {
     }
 }
 
-class RootKeyException(message: String, cause: Throwable? = null) :
-    RuntimeException(message, cause)
+open class RootKeyException(message: String, cause: Throwable? = null) :
+    RuntimeException(message, cause) {
+    open val phase: String get() = RootKeyStore.PHASE_ROOTKEY
+}
+
+/** No rootkey in either store, but the backend's databases exist: the key that
+ *  encrypted them is gone, and generating one would be a new identity. */
+class RootKeyMissingException :
+    RootKeyException("Root key is missing but backend data exists; refusing to generate a new identity") {
+    override val phase: String get() = RootKeyStore.PHASE_ROOTKEY_MISSING
+}
 
 /** Cached master key that does not belong to the rootkey it was loaded against —
  *  interesting enough to meter separately (it implies a rootkey change). */

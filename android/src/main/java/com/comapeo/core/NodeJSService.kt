@@ -110,7 +110,7 @@ class NodeJSService(
      * `{type:"error",phase,message,…}` frame or synthesized on unexpected exit.
      * `phase` is one of the backend's boot-phase strings (`listen-control`, `init`,
      * `construct`, `runtime`) or a local phase (`extract-assets`, `rootkey`,
-     * `starting-timeout`, `node-runtime`, `node-runtime-unexpected`).
+     * `rootkey-missing`, `starting-timeout`, `node-runtime`, `node-runtime-unexpected`).
      */
     data class ErrorInfo(val phase: String, val message: String)
 
@@ -741,7 +741,7 @@ class NodeJSService(
         if (rootkeyLoadSpan != null) {
             bootSpans["rootkey-load"] = rootkeyLoadSpan
         }
-        val store = RootKeyStore(applicationContext)
+        val store = RootKeyStore(applicationContext, File(dataDir))
         val rootKeyBytes: ByteArray = try {
             val result = store.loadOrInitialize()
             bootSpans.remove("rootkey-load")?.let { sp ->
@@ -750,6 +750,7 @@ class NodeJSService(
             }
             result.key
         } catch (e: Exception) {
+            val phase = (e as? RootKeyException)?.phase ?: RootKeyStore.PHASE_ROOTKEY
             // FGS-scope capture; the same exception is re-captured on the main-process
             // JS adapter via error-native re-broadcast — Sentry de-dupes by fingerprint.
             logException(
@@ -757,7 +758,7 @@ class NodeJSService(
                 e,
                 message = "Failed to load rootkey",
                 tags = mapOf(
-                    SentryTags.PHASE to "rootkey",
+                    SentryTags.PHASE to phase,
                     SentryTags.STATE to "ERROR",
                     SentryTags.SOURCE to "rootkey-store",
                 ),
@@ -765,7 +766,7 @@ class NodeJSService(
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.finishSpan(sp, "internal_error")
             }
-            val info = ErrorInfo("rootkey", e.message ?: e.javaClass.simpleName)
+            val info = ErrorInfo(phase, e.message ?: e.javaClass.simpleName)
             sendErrorNativeFrame(info.phase, info.message)
             applyAndEmit(error = info) {
                 it.copy(backendState = BackendState.Error(info.phase, info.message))
@@ -839,7 +840,7 @@ class NodeJSService(
         serviceScope.launch {
             withContext(Dispatchers.IO) {
                 try {
-                    RootKeyStore(applicationContext).storeMasterKey(masterKeyBytes, fingerprint)
+                    RootKeyStore(applicationContext, File(dataDir)).storeMasterKey(masterKeyBytes, fingerprint)
                 } finally {
                     masterKeyBytes.fill(0)
                 }

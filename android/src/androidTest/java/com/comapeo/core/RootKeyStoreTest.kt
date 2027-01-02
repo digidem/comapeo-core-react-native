@@ -18,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -34,16 +35,24 @@ import javax.crypto.spec.GCMParameterSpec
 class RootKeyStoreTest {
 
     private lateinit var context: Context
+    private lateinit var dataDir: File
 
     @Before
     fun setUp() {
         context = InstrumentationRegistry.getInstrumentation().targetContext
+        dataDir = File(context.cacheDir, "rootkey-store-test-data")
         purgePersistentState()
     }
 
     @After
     fun tearDown() {
         purgePersistentState()
+    }
+
+    private fun seedBackendData() {
+        val dbDir = File(dataDir, RootKeyStore.DB_DIR_NAME)
+        assertTrue(dbDir.mkdirs())
+        File(dbDir, "client.db").writeBytes(byteArrayOf(1))
     }
 
     /**
@@ -69,11 +78,12 @@ class RootKeyStoreTest {
             LegacyRootKeyDecoder.SECURE_STORE_PREFS_NAME,
             Context.MODE_PRIVATE,
         ).edit().clear().commit()
+        dataDir.deleteRecursively()
     }
 
     @Test
     fun firstCallGeneratesAndSecondCallReturnsSameBytes() {
-        val store = RootKeyStore(context)
+        val store = RootKeyStore(context, dataDir)
 
         val first = store.loadOrInitialize()
         assertEquals(
@@ -90,7 +100,7 @@ class RootKeyStoreTest {
         // A fresh instance proves the state lives in persistent storage,
         // not just in this object's memory. The second-call return must
         // byte-equal the first — anything else is identity loss.
-        val second = RootKeyStore(context).loadOrInitialize()
+        val second = RootKeyStore(context, dataDir).loadOrInitialize()
         assertEquals(
             "second call must report generated=false (loaded from prefs)",
             false,
@@ -106,7 +116,7 @@ class RootKeyStoreTest {
     @Test
     fun corruptedEnvelopeThrows() {
         // Seed a valid envelope so we know subsequent reads see real data.
-        RootKeyStore(context).loadOrInitialize()
+        RootKeyStore(context, dataDir).loadOrInitialize()
 
         // Truncate the persisted JSON so JSONObject parse fails. The
         // contract is "throw, do not silently regenerate" — anything
@@ -117,7 +127,7 @@ class RootKeyStoreTest {
             .commit()
 
         val ex = assertThrows(RootKeyException::class.java) {
-            RootKeyStore(context).loadOrInitialize()
+            RootKeyStore(context, dataDir).loadOrInitialize()
         }
         assertNotNull(ex.message)
     }
@@ -126,7 +136,7 @@ class RootKeyStoreTest {
     fun legacyEntryMigratesToNativeStore() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
 
-        val result = RootKeyStore(context).loadOrInitialize()
+        val result = RootKeyStore(context, dataDir).loadOrInitialize()
         assertFalse(
             "migration must not report generated=true (else identity loss)",
             result.generated,
@@ -149,14 +159,14 @@ class RootKeyStoreTest {
     fun legacyEntryUnderBareKeyMigrates() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = false)
 
-        val result = RootKeyStore(context).loadOrInitialize()
+        val result = RootKeyStore(context, dataDir).loadOrInitialize()
         assertArrayEquals(KNOWN_BYTES, result.key)
     }
 
     @Test
     fun afterMigrationSecondCallDoesNotTouchSecureStore() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
-        val first = RootKeyStore(context).loadOrInitialize()
+        val first = RootKeyStore(context, dataDir).loadOrInitialize()
 
         // Wipe SecureStore: a steady-state boot must not depend on it.
         context.getSharedPreferences(
@@ -164,14 +174,14 @@ class RootKeyStoreTest {
             Context.MODE_PRIVATE,
         ).edit().clear().commit()
 
-        val second = RootKeyStore(context).loadOrInitialize()
+        val second = RootKeyStore(context, dataDir).loadOrInitialize()
         assertFalse(second.generated)
         assertArrayEquals(first.key, second.key)
     }
 
     @Test
     fun bothStoresEmptyGeneratesFirstInstall() {
-        val result = RootKeyStore(context).loadOrInitialize()
+        val result = RootKeyStore(context, dataDir).loadOrInitialize()
         assertTrue("empty native + empty legacy must generate", result.generated)
         assertEquals(RootKeyStore.ROOTKEY_BYTE_LENGTH, result.key.size)
 
@@ -180,11 +190,56 @@ class RootKeyStoreTest {
     }
 
     @Test
+    fun backendDataWithoutAnyKeyThrowsAndStoresNothing() {
+        seedBackendData()
+
+        val ex = assertThrows(RootKeyMissingException::class.java) {
+            RootKeyStore(context, dataDir).loadOrInitialize()
+        }
+        assertEquals("rootkey-missing", ex.phase)
+        assertNull(
+            "no rootkey may be written when backend data exists without one",
+            context.getSharedPreferences(RootKeyStore.PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(RootKeyStore.PREFS_KEY, null),
+        )
+        assertThrows(RootKeyMissingException::class.java) {
+            RootKeyStore(context, dataDir).loadOrInitialize()
+        }
+    }
+
+    @Test
+    fun emptyDatabaseDirectoryStillGenerates() {
+        assertTrue(File(dataDir, RootKeyStore.DB_DIR_NAME).mkdirs())
+
+        assertTrue(RootKeyStore(context, dataDir).loadOrInitialize().generated)
+    }
+
+    @Test
+    fun storedKeyLoadsWhenBackendDataExists() {
+        val first = RootKeyStore(context, dataDir).loadOrInitialize()
+        seedBackendData()
+
+        val second = RootKeyStore(context, dataDir).loadOrInitialize()
+        assertFalse(second.generated)
+        assertArrayEquals(first.key, second.key)
+    }
+
+    @Test
+    fun legacyEntryMigratesWhenBackendDataExists() {
+        seedLegacyEntry(KNOWN_HEX, keychainAware = true)
+        seedBackendData()
+
+        val result = RootKeyStore(context, dataDir).loadOrInitialize()
+        assertFalse(result.generated)
+        assertArrayEquals(KNOWN_BYTES, result.key)
+    }
+
+    @Test
     fun tamperedLegacyCiphertextThrowsNeverRegenerates() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true, tamperCiphertext = true)
 
         val ex = assertThrows(RootKeyException::class.java) {
-            RootKeyStore(context).loadOrInitialize()
+            RootKeyStore(context, dataDir).loadOrInitialize()
         }
         assertNotNull(ex.message)
 
@@ -213,7 +268,7 @@ class RootKeyStoreTest {
         ).commit()
 
         val ex = assertThrows(RootKeyException::class.java) {
-            RootKeyStore(context).loadOrInitialize()
+            RootKeyStore(context, dataDir).loadOrInitialize()
         }
         assertTrue(ex.message!!.contains("hybrid"))
     }
@@ -227,7 +282,7 @@ class RootKeyStoreTest {
             .putString(RootKeyStore.PREFS_KEY, "not valid json {")
             .commit()
 
-        val result = RootKeyStore(context).loadOrInitialize()
+        val result = RootKeyStore(context, dataDir).loadOrInitialize()
         assertArrayEquals(
             "native-corrupt + valid legacy must recover the legacy bytes",
             KNOWN_BYTES,
@@ -260,7 +315,7 @@ class RootKeyStoreTest {
     @Test
     fun migrationLeavesLegacyEntryInPlace() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
-        RootKeyStore(context).loadOrInitialize()
+        RootKeyStore(context, dataDir).loadOrInitialize()
 
         // The legacy entry is the only on-device recovery hatch — migration is
         // one-way and must never delete it.
@@ -278,7 +333,7 @@ class RootKeyStoreTest {
     fun wipedWrapperKeyWithValidLegacyRecovers() {
         // Migrate first: native blob written, wrapper key created, legacy entry intact.
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
-        val first = RootKeyStore(context).loadOrInitialize()
+        val first = RootKeyStore(context, dataDir).loadOrInitialize()
         assertArrayEquals(KNOWN_BYTES, first.key)
 
         // Simulate an OEM credential reset wiping only the native wrapper key, leaving the
@@ -287,7 +342,7 @@ class RootKeyStoreTest {
         val ks = KeyStore.getInstance(RootKeyStore.ANDROID_KEY_STORE).apply { load(null) }
         ks.deleteEntry(RootKeyStore.WRAPPER_KEY_ALIAS)
 
-        val recovered = RootKeyStore(context).loadOrInitialize()
+        val recovered = RootKeyStore(context, dataDir).loadOrInitialize()
         assertFalse("recovery must not regenerate a fresh identity", recovered.generated)
         assertArrayEquals(
             "must recover the original legacy identity via the fallback",
@@ -298,36 +353,36 @@ class RootKeyStoreTest {
 
     @Test
     fun masterKeyRoundTripsThroughTheCache() {
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
-        RootKeyStore(context).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
+        RootKeyStore(context, dataDir).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
 
         // A fresh instance proves the entry survives in persistent storage.
-        val loaded = RootKeyStore(context).loadMasterKey(rootKey)
+        val loaded = RootKeyStore(context, dataDir).loadMasterKey(rootKey)
         assertArrayEquals("cache must return the stored bytes verbatim", MASTER_KEY, loaded)
     }
 
     @Test
     fun corruptMasterKeyEnvelopeReturnsNullAndDeletesEntry() {
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
-        RootKeyStore(context).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
+        RootKeyStore(context, dataDir).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
 
         context.getSharedPreferences(RootKeyStore.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(RootKeyStore.MASTERKEY_PREFS_KEY, "not valid json {")
             .commit()
 
-        assertNull(RootKeyStore(context).loadMasterKey(rootKey))
+        assertNull(RootKeyStore(context, dataDir).loadMasterKey(rootKey))
         assertNull("corrupt entry must be deleted, not left to fail again", masterKeyEntry())
     }
 
     @Test
     fun fingerprintMismatchReturnsNullAndDeletesEntry() {
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
-        RootKeyStore(context).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
+        RootKeyStore(context, dataDir).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
 
         // Same wrapper key, different rootkey — the `fp` binding is the only thing
         // that can catch a rootkey change the cache never saw.
-        assertNull(RootKeyStore(context).loadMasterKey(KNOWN_BYTES))
+        assertNull(RootKeyStore(context, dataDir).loadMasterKey(KNOWN_BYTES))
         assertNull("stale entry must be deleted", masterKeyEntry())
     }
 
@@ -339,7 +394,7 @@ class RootKeyStoreTest {
             .putString(RootKeyStore.MASTERKEY_PREFS_KEY, "stale entry")
             .commit()
 
-        RootKeyStore(context).loadOrInitialize()
+        RootKeyStore(context, dataDir).loadOrInitialize()
 
         assertNull("first-install rootkey write must clear the cache", masterKeyEntry())
     }
@@ -347,8 +402,8 @@ class RootKeyStoreTest {
     @Test
     fun legacyMigrationClearsTheMasterKeyCache() {
         seedLegacyEntry(KNOWN_HEX, keychainAware = true)
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
-        RootKeyStore(context).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
+        RootKeyStore(context, dataDir).storeMasterKey(MASTER_KEY, RootKeyStore.fingerprintOf(rootKey))
         assertNotNull(masterKeyEntry())
 
         // Drop the native blob so the next load migrates from legacy again — a second
@@ -358,28 +413,28 @@ class RootKeyStoreTest {
             .remove(RootKeyStore.PREFS_KEY)
             .commit()
 
-        RootKeyStore(context).loadOrInitialize()
+        RootKeyStore(context, dataDir).loadOrInitialize()
         assertNull("every rootkey write must clear the cache", masterKeyEntry())
     }
 
     @Test
     fun wrongLengthMasterKeyIsRejected() {
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
 
-        RootKeyStore(context).storeMasterKey(ByteArray(31), RootKeyStore.fingerprintOf(rootKey))
+        RootKeyStore(context, dataDir).storeMasterKey(ByteArray(31), RootKeyStore.fingerprintOf(rootKey))
 
         assertNull("a short master key must never be persisted", masterKeyEntry())
-        assertNull(RootKeyStore(context).loadMasterKey(rootKey))
+        assertNull(RootKeyStore(context, dataDir).loadMasterKey(rootKey))
     }
 
     @Test
     fun wrongLengthFingerprintIsRejected() {
-        val rootKey = RootKeyStore(context).loadOrInitialize().key
+        val rootKey = RootKeyStore(context, dataDir).loadOrInitialize().key
 
-        RootKeyStore(context).storeMasterKey(MASTER_KEY, ByteArray(4))
+        RootKeyStore(context, dataDir).storeMasterKey(MASTER_KEY, ByteArray(4))
 
         assertNull("an entry the load path could never match must not be written", masterKeyEntry())
-        assertNull(RootKeyStore(context).loadMasterKey(rootKey))
+        assertNull(RootKeyStore(context, dataDir).loadMasterKey(rootKey))
     }
 
     private fun masterKeyEntry(): String? = context
