@@ -32,6 +32,7 @@ describe("initSentry with the real @sentry/core pipeline", () => {
 
     jest.doMock("../ComapeoCoreModule", () => ({
       state: { addListener: jest.fn() },
+      rpcTimeoutDetails: new WeakMap(),
       readSentryConfig: () => ({ dsn: "https://x@sentry.io/1" }),
       readSentryPreferencesAtLaunch: () => ({
         diagnosticsEnabled: true,
