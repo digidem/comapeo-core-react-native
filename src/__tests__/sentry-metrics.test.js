@@ -74,6 +74,21 @@ describe("sentry-metrics", () => {
     expect(calls[0].os_major).toBe("android.14");
   });
 
+  test("rpcClientMetric: usage off → a timeout still carries method and its extra attributes, other failures don't", () => {
+    const { rpcClientMetric } = require("../sentry-metrics");
+    rpcClientMetric("read.doc", "timeout", 30000, {
+      backend_state: "STARTED",
+      backend_state_changed: false,
+    });
+    rpcClientMetric("read.doc", "error", 12);
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0].method).toBe("read.doc");
+    expect(calls[0].backend_state).toBe("STARTED");
+    expect(calls[0].backend_state_changed).toBe(false);
+    expect(calls[1].method).toBeUndefined();
+  });
+
   test("platform is injected on every primitive", () => {
     const { __metricsInternals } = require("../sentry-metrics");
     __metricsInternals.count("comapeo.x", { a: "1" });
@@ -113,9 +128,15 @@ describe("sentry-metrics", () => {
   test("rpcStatusFor classifies failures (never ok, even for a falsy reason)", () => {
     const { rpcStatusFor } = require("../sentry-metrics");
     // Only the reject path calls this; the success path records "ok" directly.
-    expect(rpcStatusFor(Object.assign(new Error("x"), { name: "TimeoutError" }))).toBe(
+    expect(rpcStatusFor(Object.assign(new Error("x"), { code: "RPC_TIMEOUT" }))).toBe(
       "timeout",
     );
+    // A timeout the backend answered with is a failed call, not an unanswered one.
+    expect(
+      rpcStatusFor(
+        Object.assign(new Error("x"), { name: "TimeoutError", code: "TIMEOUT_ERROR" }),
+      ),
+    ).toBe("error");
     expect(rpcStatusFor(new Error("boom"))).toBe("error");
     // A falsy rejection reason is still a failure, not a silent "ok".
     expect(rpcStatusFor(null)).toBe("error");

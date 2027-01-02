@@ -4,9 +4,9 @@
 // failures/warnings, so it is unit-testable with fixture JSON
 // (see sentry-tripwire-core.test.mjs).
 //
-// The expected boot-trace shape is documented in
-// docs/sentry-integration.md §7.3.2 and checked manually in
-// docs/sentry-release-smoke.md — keep the three in sync.
+// The expected boot-trace shape is documented in docs/SENTRY.md, "The boot
+// trace", and checked manually per "Release smoke check" in the same file —
+// keep them in sync.
 
 /** Child span ops expected inside the native `comapeo.boot` transaction. */
 const NATIVE_BOOT_SPANS = {

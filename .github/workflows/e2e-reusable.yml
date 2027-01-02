@@ -16,8 +16,9 @@ name: E2E (reusable)
 #     secrets is never the PR's version.
 # So untrusted code execution and the secrets never share a job. When called from
 # pull_request_target this file's body is also read from the base branch, so a PR
-# cannot alter the job steps. `cache_key_prefix` namespaces the build cache for
-# untrusted PRs so a labeled PR can't poison the shared (base-scope) cache.
+# cannot alter the job steps. Cache writes: GitHub gives pull_request_target
+# runs a read-only cache token, and setup-gradle below is pinned read-only too,
+# so a labeled PR can't poison the shared (base-scope) cache.
 #
 # The `changes` path-detection job only lists the PR's filenames via the API
 # (no checkout, no PR code execution) and holds no secrets, so it's safe on the
@@ -28,10 +29,6 @@ on:
     inputs:
       ref:
         description: Git ref/SHA to build. Empty = the ref that triggered the caller.
-        type: string
-        default: ""
-      cache_key_prefix:
-        description: Prefix for build cache keys. Set for untrusted PRs to isolate them from the shared cache.
         type: string
         default: ""
     secrets:
@@ -147,22 +144,16 @@ jobs:
       - name: Setup Android SDK
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-libnode
-        uses: actions/cache@v6
-        with:
-          path: android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches.
-          key: ${{ inputs.cache_key_prefix }}nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-android-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
       - name: Download nodejs-mobile binaries
-        if: steps.cache-libnode.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          # On the pull_request_target path this job runs PR code on the base
+          # ref, where setup-gradle would otherwise default to writing the
+          # shared cache. Never let it.
+          cache-read-only: true
 
       # strict-allow-scripts (skip dependency install scripts via the committed
       # allowlists) requires npm >= 11.16; the runner image ships an older 11.x.
@@ -199,7 +190,7 @@ jobs:
       - name: Build APK
         working-directory: apps/e2e/android
         run: |
-          ./gradlew assembleRelease --no-daemon
+          ../../../scripts/gradlew-retry-sdk-install.sh assembleRelease --no-daemon
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v7
@@ -230,26 +221,8 @@ jobs:
         with:
           node-version-file: package.json
 
-      - name: Cache nodejs-mobile binaries
-        id: cache-ios-framework
-        uses: actions/cache@v6
-        with:
-          # android/libnode is needed even on iOS builds:
-          # `readNodeJsMobileVersions()` in scripts/lib/node-versions.ts
-          # reads the Node ABI from the android libnode headers. The
-          # download script fetches both platforms, but a cache hit used
-          # to restore only the xcframework, breaking rerun builds.
-          path: |
-            ios/NodeMobile.xcframework
-            android/libnode
-          # hashFiles(...) folds the BASE_URL (defined inside the
-          # download script) into the cache key, so any swap of the
-          # source repo automatically invalidates stale caches. The -v2
-          # suffix invalidates older caches that lack android/libnode.
-          key: ${{ inputs.cache_key_prefix }}nodejs-mobile-${{ env.NODEJS_MOBILE_VERSION }}-ios-v2-${{ hashFiles('scripts/download-nodejs-mobile.sh') }}
-
+      # Both platforms: the backend build reads the Node ABI from android/libnode.
       - name: Download nodejs-mobile binaries
-        if: steps.cache-ios-framework.outputs.cache-hit != 'true'
         run: ./scripts/download-nodejs-mobile.sh
 
       # strict-allow-scripts (skip dependency install scripts via the committed
@@ -459,10 +432,11 @@ jobs:
             ]
 
   # Real low-end devices on AWS Device Farm, including 32-bit ARM, which
-  # BrowserStack doesn't offer. Not part of `gate` until its flake rate is
-  # known. The `devicefarm` environment's branch allowlist (main and the merge
-  # queue; pull_request_target's ref is main) is what keeps the AWS role away
-  # from PR code; plain PR events are skipped rather than left to fail there.
+  # BrowserStack doesn't offer. A failure only warns in `gate` for now: AWS no
+  # longer offers the configured devices (#354). The `devicefarm` environment's
+  # branch allowlist (main and the merge queue; pull_request_target's ref is
+  # main) is what keeps the AWS role away from PR code; plain PR events are
+  # skipped rather than left to fail there.
   test-android-devicefarm:
     name: Run tests (Android, Device Farm)
     needs: [build-android]
@@ -555,7 +529,8 @@ jobs:
   # config-/docs-only PR (heavy jobs skipped) still satisfies the requirement
   # instead of leaving five nested checks stuck pending. Passes when e2e was
   # legitimately skipped or every e2e job succeeded; fails if any job failed or
-  # was cancelled, or if path detection itself failed (fail closed).
+  # was cancelled, or if path detection itself failed (fail closed). Device Farm
+  # is the exception: it only warns until #354 is resolved.
   gate:
     name: Gate
     needs:
@@ -613,8 +588,10 @@ jobs:
           # Plain PRs can't use the devicefarm environment, so the job skips there.
           if [ "$TEST_DEVICEFARM" != "success" ] &&
              ! { [ "$EVENT" = "pull_request" ] && [ "$TEST_DEVICEFARM" = "skipped" ]; }; then
-            echo "Device Farm did not succeed (result: $TEST_DEVICEFARM). Gate fails." >&2
-            exit 1
+            # TODO(#354): fail here again once Device Farm has usable devices.
+            msg="Device Farm did not succeed (result: $TEST_DEVICEFARM), so this change is untested on 32-bit ARM. Not blocking, see #354."
+            echo "::warning title=No 32-bit ARM coverage::$msg"
+            echo "⚠️ $msg" >> "$GITHUB_STEP_SUMMARY"
           fi
 
-          echo "All e2e jobs succeeded. Gate passes."
+          echo "All blocking e2e jobs succeeded. Gate passes."
