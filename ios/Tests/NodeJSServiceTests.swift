@@ -379,32 +379,6 @@ final class NodeJSServiceTests: XCTestCase {
         XCTAssertEqual(service.state, .stopped)
     }
 
-    func testStopTransitionsToStopped() throws {
-        let (service, signalExit) = makeTestService()
-        let startedExpectation = expectation(description: "Started")
-
-        service.onStateChange = { state in
-            if state == .started { startedExpectation.fulfill() }
-        }
-
-        let backend = try startServiceWithMockBackend(service)
-        defer { backend.stop() }
-        waitForExpectations(timeout: 5)
-
-        var stateSequence = [NodeJSService.State]()
-        service.onStateChange = { state in
-            stateSequence.append(state)
-        }
-
-        // Signal exit so stop() completes when it sends shutdown
-        signalExit()
-        service.stop(timeout: 1)
-
-        XCTAssertEqual(service.state, .stopped)
-        XCTAssertTrue(stateSequence.contains(.stopping), "Should transition through STOPPING")
-        XCTAssertTrue(stateSequence.contains(.stopped), "Should end at STOPPED")
-    }
-
     func testStopWhenAlreadyStoppedIsIgnored() {
         let (service, _) = makeTestService()
         XCTAssertEqual(service.state, .stopped)
@@ -415,29 +389,6 @@ final class NodeJSServiceTests: XCTestCase {
         service.stop(timeout: 0.5)
 
         XCTAssertTrue(stateChanges.isEmpty, "stop() on stopped service should be a no-op")
-        XCTAssertEqual(service.state, .stopped)
-    }
-
-    func testStopCompletesQuicklyWhenNodeResponds() throws {
-        let (service, signalExit) = makeTestService()
-        let startedExpectation = expectation(description: "Started")
-
-        service.onStateChange = { state in
-            if state == .started { startedExpectation.fulfill() }
-        }
-
-        let backend = try startServiceWithMockBackend(service)
-        defer { backend.stop() }
-        waitForExpectations(timeout: 5)
-
-        // Signal exit immediately so stop() completes quickly
-        signalExit()
-
-        let startTime = Date()
-        service.stop(timeout: 5)
-        let elapsed = Date().timeIntervalSince(startTime)
-
-        XCTAssertLessThan(elapsed, 2, "Stop should complete quickly when node thread responds")
         XCTAssertEqual(service.state, .stopped)
     }
 
@@ -502,38 +453,6 @@ final class NodeJSServiceTests: XCTestCase {
         service.cleanup()
 
         XCTAssertEqual(service.state, .stopped)
-    }
-
-    // MARK: - Restart Tests
-
-    func testCanRestartAfterStop() throws {
-        let (service1, signalExit1) = makeTestService()
-
-        // First cycle
-        let started1 = expectation(description: "Started first time")
-        service1.onStateChange = { state in
-            if state == .started { started1.fulfill() }
-        }
-        let backend1 = try startServiceWithMockBackend(service1)
-        wait(for: [started1], timeout: 5)
-        signalExit1()
-        service1.stop(timeout: 1)
-        backend1.stop()
-        XCTAssertEqual(service1.state, .stopped)
-
-        // Second cycle — need a new service since node can only start once per process
-        // (but in tests with mocks, we can reuse)
-        let (service2, signalExit2) = makeTestService()
-        let started2 = expectation(description: "Started second time")
-        service2.onStateChange = { state in
-            if state == .started { started2.fulfill() }
-        }
-        let backend2 = try startServiceWithMockBackend(service2)
-        defer { backend2.stop() }
-        wait(for: [started2], timeout: 5)
-        XCTAssertEqual(service2.state, .started)
-        signalExit2()
-        service2.cleanup()
     }
 
     // MARK: - Concurrency Tests

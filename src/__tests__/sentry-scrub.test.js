@@ -110,6 +110,28 @@ describe("scrubBreadcrumb", () => {
     expect(() => scrubBreadcrumb(crumb)).not.toThrow();
     expect(crumb.data.self).toBe("[Circular]");
   });
+
+  test("keeps Date and Error values in breadcrumb data, scrubbed", () => {
+    const error = Object.assign(new Error("failed at latitude: -12.34"), {
+      code: "E_BOOM",
+    });
+    const crumb = {
+      category: "custom",
+      data: {
+        when: new Date("2026-01-02T03:04:05.000Z"),
+        error,
+        link: new URL("https://tiles.example.com/v1/12/34?key=abc"),
+      },
+    };
+    scrubBreadcrumb(crumb);
+    expect(crumb.data.link).toBe("https://tiles.example.com");
+    expect(crumb.data.when).toBe("2026-01-02T03:04:05.000Z");
+    expect(crumb.data.error.name).toBe("Error");
+    expect(crumb.data.error.code).toBe("E_BOOM");
+    expect(crumb.data.error.message).toContain("failed at");
+    expect(crumb.data.error.message).not.toContain("12.34");
+    expect(crumb.data.error.stack).not.toContain("12.34");
+  });
 });
 
 describe("scrubLog", () => {
