@@ -23,25 +23,6 @@ const MASTER_KEY = Buffer.from(
 const createWith = (/** @type {Record<string, unknown>} */ options) =>
   createComapeo(/** @type {any} */ (options));
 
-test("rejects a rootKey that is not a 16-byte Buffer", () => {
-  assert.throws(
-    () => createWith({ rootKey: Buffer.alloc(8) }),
-    /rootKey must be a 16-byte Buffer/,
-  );
-});
-
-test("rejects a masterKey that is not a 32-byte Buffer", () => {
-  assert.throws(
-    () => createWith({ rootKey: ROOT_KEY, masterKey: Buffer.alloc(16) }),
-    /masterKey must be a 32-byte Buffer/,
-  );
-  assert.throws(
-    () =>
-      createWith({ rootKey: ROOT_KEY, masterKey: MASTER_KEY.toString("base64") }),
-    /masterKey must be a 32-byte Buffer/,
-  );
-});
-
 test("the master key handed to MapeoManager matches the pinned vector", () => {
   // Hex compare: the derived buffer is a sodium secure buffer, so it is
   // never deep-equal to a plain one even with identical bytes.

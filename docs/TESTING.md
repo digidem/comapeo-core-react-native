@@ -36,8 +36,8 @@ In short:
 
 What each layer is for:
 
-- **JS unit** (Jest) covers `src/`: the RPC client hook, notification
-  permissions and the Sentry wrapper. The script tests cover `scripts/lib/`.
+- **JS unit** (Jest) covers `src/`: the RPC client hook and the Sentry
+  wrapper. The script tests cover `scripts/lib/`.
 - **Backend unit** (`node --test`) covers `backend/lib/`, including cases a
   device run rarely hits: the control-socket server and its replay to late
   clients, `init` parsing, the master-key frame, framing and Sentry filtering.

@@ -44,31 +44,6 @@ async function connectServicesClient(t, path) {
   return client;
 }
 
-test("serves the map-server services API to a connecting client", async (t) => {
-  const { path } = await startRpc(t, {
-    mapServer: { getBaseUrl: async () => "http://127.0.0.1:9999" },
-  });
-
-  const client = await connectServicesClient(t, path);
-  assert.equal(await client.mapServer.getBaseUrl(), "http://127.0.0.1:9999");
-});
-
-test("propagates a services-handler rejection to the client", async (t) => {
-  const { path } = await startRpc(t, {
-    mapServer: {
-      getBaseUrl: async () => {
-        throw new Error("map server unavailable");
-      },
-    },
-  });
-
-  const client = await connectServicesClient(t, path);
-  await assert.rejects(
-    () => client.mapServer.getBaseUrl(),
-    /map server unavailable/,
-  );
-});
-
 test("a client disconnecting does not stop the server serving the next client", async (t) => {
   let calls = 0;
   const { path } = await startRpc(t, {

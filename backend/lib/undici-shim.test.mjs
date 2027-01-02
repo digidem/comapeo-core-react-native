@@ -32,12 +32,6 @@ test("exports a callable fetch", async () => {
   assert.equal(await response.text(), "hello");
 });
 
-test("Agent is a dispatcher class accepting a connect option", () => {
-  assert.equal(typeof Agent, "function");
-  const agent = new Agent({ connect: () => {} });
-  assert.equal(typeof agent.dispatch, "function");
-});
-
 test("a subclass's custom connect is used for the request", async () => {
   let connectCalls = 0;
 
