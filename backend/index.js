@@ -303,6 +303,9 @@ function sendMasterKeyFrame(keyManager) {
       await initReplyPort?.drained();
     }
 
+    // Shutdown has nothing to close yet, so do not build anything.
+    if (shutdownPromise) return;
+
     // Dashboard label (`boot.manager-init`) vs. wire phase (`construct`)
     // used by native error frames.
     await withPhase("construct", () =>
@@ -374,6 +377,8 @@ function sendMasterKeyFrame(keyManager) {
         await comapeoRpcServer.listen(comapeoSocketPath);
       }),
     );
+    // A shutdown during the listen above closes what was built.
+    if (shutdownPromise) return;
     console.log(`Comapeo socket listening on ${comapeoSocketPath}`);
 
     controlIpcServer.setReadinessPhase("ready");

@@ -141,12 +141,22 @@ async function connectControl(t, path) {
   return {
     frames,
     types: () => frames.map((frame) => frame.type),
-    /** @param {Frame} frame */
-    send(frame) {
-      const body = Buffer.from(JSON.stringify(frame));
-      const head = Buffer.alloc(4);
-      head.writeUInt32LE(body.length);
-      socket.write(Buffer.concat([head, body]));
+    /**
+     * Several frames go out in one write, so the backend reads them together.
+     *
+     * @param {Frame[]} toSend
+     */
+    send(...toSend) {
+      socket.write(
+        Buffer.concat(
+          toSend.flatMap((frame) => {
+            const body = Buffer.from(JSON.stringify(frame));
+            const head = Buffer.alloc(4);
+            head.writeUInt32LE(body.length);
+            return [head, body];
+          }),
+        ),
+      );
     },
     /**
      * Resolves with the first frame of `type` once it has arrived.
@@ -215,11 +225,26 @@ test("shutdown: exits with local peer discovery running", async (t) => {
   assert.equal(await backend.exit(), 0, backend.output());
 });
 
+test("shutdown: sent straight after init stops the boot", async (t) => {
+  const backend = await spawnBackend(t);
+  await backend.control.frame("started");
+
+  backend.control.send(
+    { type: "init", rootKey: randomBytes(16).toString("base64") },
+    { type: "shutdown" },
+  );
+
+  assert.equal(await backend.exit(), 0, backend.output());
+  await backend.control.closed();
+  const types = backend.control.types();
+  assert.ok(types.includes("stopping"), String(types));
+  assert.ok(!types.includes("ready"), String(types));
+});
+
 test("shutdown: a second shutdown frame is ignored", async (t) => {
   const backend = await bootBackend(t);
 
-  backend.control.send({ type: "shutdown" });
-  backend.control.send({ type: "shutdown" });
+  backend.control.send({ type: "shutdown" }, { type: "shutdown" });
 
   assert.equal(await backend.exit(), 0, backend.output());
   assert.deepEqual(backend.control.types(), [
