@@ -35,12 +35,13 @@ to read them.
 | `runtime` | `process.versions.mobile` | The nodejs-mobile revision that was measured. |
 
 The `process` fields are read from `/proc/self/status` and are `null` where
-that file does not exist. `heap.totalBytes` and `heap.externalBytes` are in
-the snapshot as well but are not sent to Sentry.
+that file does not exist. Sentry gets four of these as gauges:
+`process.peakRssBytes`, `process.rssBytes`, `heap.usedBytes` and
+`heap.physicalBytes`. The log line carries all of them, and `heap.totalBytes`
+and `heap.externalBytes` as well.
 
 ## Reading the numbers
 
-- Lead with peak RSS.
 - A change to the JavaScript moves anonymous memory only. File-backed memory
   stays put, so a small percentage change in total RSS is a larger one in the
   part you can affect.

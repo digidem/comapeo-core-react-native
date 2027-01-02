@@ -444,9 +444,9 @@ tied to a kind of device. Every native metric also carries `device_class` and
 `SentryMetricEmit.kt`, and on iOS through `SentryNativeBridge.countMetric`.
 Both add the three attributes and run the metric scrub, so a call site cannot
 leave them out; an attribute set at the call site wins on a name clash. In RN
-and the backend only the latency metrics carry `device_class` and `os_major`:
-the RPC client and server metrics, boot phases, sync duration, event-loop
-delay and the backend memory gauges. Count metrics and shutdown phases carry
+and the backend only these carry `device_class` and `os_major`: the RPC client
+and server metrics, boot phases, sync duration, event-loop delay and the
+backend memory gauges. Count metrics and shutdown phases carry
 `platform` only, so a query grouped by `device_class` leaves them out.
 
 | Family | Emitted by | Authoritative file |
@@ -493,8 +493,8 @@ Four gauges, in bytes, report the backend's memory footprint:
   changes how long processes live shifts the mix.
 - The boot sample is there because a process killed in its first minute
   would otherwise report nothing, and the interval samples alone would
-  describe only the survivors. Peak RSS only ever rises, so the boot sample carries the boot
-  peak.
+  describe only the survivors. Peak RSS only ever rises, so the boot sample
+  carries the boot peak.
 - The RSS pair is read from `/proc/self/status`, which exists only on Android.
   On iOS Node shares the app's process, so the figure would include the UI.
 - `runtime` is the nodejs-mobile revision. Group by it to compare two runtime
@@ -503,8 +503,7 @@ Four gauges, in bytes, report the backend's memory footprint:
 - All four also carry `device_class` and `os_major`, and sit at the diagnostic
   tier (see "Decisions").
 
-How to read the numbers, and how to compare two builds on a device, is in
-[BENCHMARKING.md](./BENCHMARKING.md).
+How to read the numbers is in [BENCHMARKING.md](./BENCHMARKING.md).
 
 In Sentry, open Explore → Metrics, pick the metric and group by any attribute
 it carries. Traces are under Explore → Traces.
@@ -777,10 +776,10 @@ gauges describe the process's own footprint on a fixed timer that is not tied
 to anything the user does, and the boot figure depends on the build and the
 device far more than on the data. They do allow one inference, that a heap
 which grows over a long session reflects how much data the user holds; that
-was accepted at this tier. Free device memory stays in the usage-tier `node_resources` context,
-because it is read when an event is captured and so its timing follows what
-the user does. If this is revisited, look at the 60-second series, not the
-boot sample.
+was accepted at this tier. Free device memory stays in the usage-tier
+`node_resources` context, because it is read when an event is captured and so
+its timing follows what the user does. If this is revisited, look at the
+60-second series, not the boot sample.
 
 **No `sentry-native` in Node, no stall-stack integration.** A crash in Node is
 already a crash of the native process, which the native SDK reports. The stall
