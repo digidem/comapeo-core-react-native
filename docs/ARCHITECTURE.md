@@ -483,6 +483,7 @@ One line per tracked file of the module itself: `src/`, `backend/`,
 - `lib/sentry-frame.js`: turns a Sentry envelope into a control frame.
 - `lib/metrics.js`: backend metric names and wrappers.
 - `lib/sync-observer.js`: sync-session telemetry.
+- `lib/memory-snapshot.js`: reads the backend's own memory figures (V8 heap, and on Android the process's resident size).
 - `lib/node-resources.js`: adds memory and storage figures to backend events.
 - `lib/node-rs-crc32-shim.js`, `lib/undici-shim.js`: replacements swapped in at bundle time.
 - `lib/*.test.mjs`, `lib/test-helpers.mjs`: `node --test` unit tests and their helpers.

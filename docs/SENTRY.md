@@ -74,7 +74,9 @@ Consequences of the split:
   npm release), `comapeo.rn.sha` (source commit) and a `comapeoBackend`
   context listing the bundled backend dependencies. The plugin writes these
   into manifest meta-data for the foreground service. The iOS native init does
-  not set them. The backend adds a `nodejs_mobile` tag.
+  not set them. The backend adds a `nodejs_mobile` tag, the nodejs-mobile
+  revision (`process.versions.mobile`); the backend memory gauges carry the
+  same value as their `runtime` attribute.
 
 Tag keys and breadcrumb categories are defined in `SentryTags.kt`,
 `SentryTags.swift` and `src/sentry-tags.ts`. Some call sites use string
@@ -162,7 +164,7 @@ how much they hold. `debug` is for a bounded investigation.
 |---|---|
 | Errors and warnings from every layer, with breadcrumbs | diagnostic |
 | The boot trace, always sampled | diagnostic |
-| Metrics: RPC latency by status and device class, boot and shutdown phases, boot outcome, sync duration, backend heap and event-loop delay, storage-size bucket, transport errors, key storage, app exits | diagnostic |
+| Metrics: RPC latency by status and device class, boot and shutdown phases, boot outcome, sync duration, backend memory and event-loop delay, storage-size bucket, transport errors, key storage, app exits | diagnostic |
 | `user.id` as a hash that changes every UTC month | diagnostic |
 | `method`, `backend_state` and `backend_state_changed` on an RPC call that timed out (see "RPC timeouts") | diagnostic |
 | `method` attribute on the RPC latency metrics | usage |
@@ -442,10 +444,10 @@ tied to a kind of device. Every native metric also carries `device_class` and
 `SentryMetricEmit.kt`, and on iOS through `SentryNativeBridge.countMetric`.
 Both add the three attributes and run the metric scrub, so a call site cannot
 leave them out; an attribute set at the call site wins on a name clash. In RN
-and the backend only the latency metrics carry `device_class` and `os_major`:
-the RPC client and server metrics, boot phases, sync duration and event-loop
-delay. Count metrics, the heap gauge and shutdown phases carry `platform` only,
-so a query grouped by `device_class` leaves them out.
+and the backend only these carry `device_class` and `os_major`: the RPC client
+and server metrics, boot phases, sync duration, event-loop delay and the
+backend memory gauges. Count metrics and shutdown phases carry
+`platform` only, so a query grouped by `device_class` leaves them out.
 
 | Family | Emitted by | Authoritative file |
 |---|---|---|
@@ -453,7 +455,8 @@ so a query grouped by `device_class` leaves them out.
 | Boot phases, boot outcome, master-key rejections | backend | `backend/lib/metrics.js` |
 | Shutdown phases | backend | `backend/lib/metrics.js` |
 | Sync duration; peer and byte buckets at the usage tier | backend | `backend/lib/metrics.js`, `backend/lib/sync-observer.js` |
-| Backend heap and event-loop delay, every 60 s | backend | `backend/lib/metrics.js`, `backend/index.js` |
+| Backend memory, 3 s after `ready` and then every 60 s | backend | `backend/lib/metrics.js`, `backend/lib/memory-snapshot.js`, `backend/index.js` |
+| Event-loop delay, every 60 s | backend | `backend/lib/metrics.js`, `backend/index.js` |
 | Storage-size bucket, once after `ready` | backend | `backend/index.js` |
 | IPC errors and forwarding failures | backend | `backend/lib/metrics.js` |
 | Root and master key storage outcomes | native | `RootKeyStore.{kt,swift}`, `NodeJSService.kt` |
@@ -472,7 +475,35 @@ When reading them:
   the app. Capturing a stall with a stack trace is not possible: Sentry's
   integrations for that need the V8 inspector, which nodejs-mobile does not
   ship, or a native addon with no build for these targets.
-- The heap gauge omits `rss`, which on iOS measures the whole app.
+
+### Backend memory gauges
+
+Four gauges, in bytes, report the backend's memory footprint:
+
+| Metric | Measures | Platforms |
+|---|---|---|
+| `comapeo.backend.heap_used_bytes` | V8 heap in use by live objects | both |
+| `comapeo.backend.heap_physical_bytes` | V8 heap memory committed and touched | both |
+| `comapeo.backend.rss_bytes` | resident memory of the `:ComapeoCore` process | Android |
+| `comapeo.backend.rss_peak_bytes` | peak resident memory since the process started (`VmHWM`) | Android |
+
+- They are sampled once 3 s after `ready` and then every 60 s. The `sample`
+  attribute says which: `boot` or `interval`. **Filter to one value before
+  comparing builds**: the two are different populations, and a release that
+  changes how long processes live shifts the mix.
+- The boot sample is there because a process killed in its first minute
+  would otherwise report nothing, and the interval samples alone would
+  describe only the survivors. Peak RSS only ever rises, so the boot sample
+  carries the boot peak.
+- The RSS pair is read from `/proc/self/status`, which exists only on Android.
+  On iOS Node shares the app's process, so the figure would include the UI.
+- `runtime` is the nodejs-mobile revision. Group by it to compare two runtime
+  builds. It separates only builds with different revisions, so give a
+  runtime build its own revision before a rollout you mean to measure.
+- All four also carry `device_class` and `os_major`, and sit at the diagnostic
+  tier (see "Decisions").
+
+How to read the numbers is in [BENCHMARKING.md](./BENCHMARKING.md).
 
 In Sentry, open Explore → Metrics, pick the metric and group by any attribute
 it carries. Traces are under Explore → Traces.
@@ -739,6 +770,16 @@ proposes moving this traffic off the control socket.
 **Metrics first, one metric per measurement, bucketed device tags.** Reasons
 in "Metrics" and "Device tags". A `debug` window is bounded by the user and
 the 72-hour expiry, so full sampling inside it needs no sampling logic.
+
+**The backend memory gauges are diagnostic; free device memory is not.** The
+gauges describe the process's own footprint on a fixed timer that is not tied
+to anything the user does, and the boot figure depends on the build and the
+device far more than on the data. They do allow one inference, that a heap
+which grows over a long session reflects how much data the user holds; that
+was accepted at this tier. Free device memory stays in the usage-tier
+`node_resources` context, because it is read when an event is captured and so
+its timing follows what the user does. If this is revisited, look at the
+60-second series, not the boot sample.
 
 **No `sentry-native` in Node, no stall-stack integration.** A crash in Node is
 already a crash of the native process, which the native SDK reports. The stall
