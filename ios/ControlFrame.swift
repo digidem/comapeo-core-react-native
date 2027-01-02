@@ -18,7 +18,7 @@ enum ControlFrame {
     case sentryEvent(payloadJson: String)
     /// Sentry envelope from `@sentry/node` (transactions, sessions,
     /// check-ins, profiles). Base64 bytes handed to
-    /// `PrivateSentrySDKOnly`. No native scope merging.
+    /// `SentrySDK.internal.envelope`. No native scope merging.
     case sentryEnvelope(data: String)
     /// The master key the backend derived this boot, base64, for the native
     /// cache. Sent only to the connection that shipped the init frame.

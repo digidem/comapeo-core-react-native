@@ -301,7 +301,7 @@ turns each envelope into one of two control-socket frames:
 - **`sentry-envelope`**: everything else (transactions, sessions, metrics,
   logs, multi-item envelopes), serialised and base64-encoded. Native passes the
   bytes to its hybrid-SDK entry point (`InternalSentrySdk.captureEnvelope`,
-  `PrivateSentrySDKOnly`). No native scope is applied.
+  `SentrySDK.internal.envelope`). No native scope is applied.
 
 `envelopeToFrame` also writes each item's byte `length` into its header:
 `@sentry/core` leaves it out, and sentry-android's envelope reader rejects
@@ -316,14 +316,21 @@ keeps the last 100 Sentry frames and replays them to every client that
 connects, because on Android both processes connect in no fixed order and only
 the foreground service consumes them; Sentry de-duplicates repeats by event ID.
 
-The iOS decoder is marked `@_spi(Private)` in sentry-cocoa: hybrid SDKs may use
-it, but it can change in a minor release. sentry-cocoa uses it internally for
-app-hang events. `ios/ComapeoCore.podspec` pins sentry-cocoa to the version
-`@sentry/react-native` uses, and `scripts/check-sentry-cocoa-pin.mjs` (run in
-`prepare`) fails if they drift. Re-check the decoder on every bump; if it is
-removed, the fallback is to vendor sentry-cocoa's `Sources/Swift/Protocol/Codable/`.
-`PrivateSentrySDKOnly` is visible only to the CocoaPods build, so the envelope
-path compiles to nothing under `swift test`.
+The iOS decoder and `SentrySDK.internal.envelope` are marked `@_spi(Private)`
+in sentry-cocoa: hybrid SDKs may use them, but they can change in a minor
+release. sentry-cocoa uses the decoder internally for app-hang events. If it is
+removed, the fallback is to vendor sentry-cocoa's
+`Sources/Swift/Protocol/Codable/`.
+
+**The module is not pinned to a sentry-cocoa version.** It compiles against
+whichever one the app's `@sentry/react-native` ships (see "Decisions"), so
+re-check these symbols whenever that is bumped.
+
+`ios/Package.swift` pins sentry-cocoa 9.30.0, the version 8.29.0 ships, so
+`swift test` compiles the bridge against the oldest supported version.
+`scripts/check-sentry-cocoa-pin.mjs` (run in `prepare`, so in this repo only)
+fails if the peer range starts below 8.29.0, or if the installed
+`@sentry/react-native` ships a sentry-cocoa older than that pin.
 
 The backend loads its SDK lazily: `loader.mjs`, the entry point on both
 platforms, imports `lib/sentry-init.js` (`@sentry/node-core` and the
@@ -735,6 +742,18 @@ they get native context. Everything else stays an opaque envelope because
 sentry-cocoa has no public transaction decoder, and one path on both platforms
 is simpler. [#244](https://github.com/digidem/comapeo-core-react-native/issues/244)
 proposes moving this traffic off the control socket.
+
+**iOS compiles against RNSentry's `Sentry.xcframework`, not a `Sentry` pod.**
+sentry-cocoa is no longer published to CocoaPods after 9.19.1, and
+`@sentry/react-native` ships it as a prebuilt framework visible only to its own
+target and the app. A `Sentry` pod dependency here added a second copy and the
+build failed with duplicate definitions. `ios/ComapeoCore.podspec` depends on
+`RNSentry` (`@sentry/react-native`'s pod), reads `RNSentry.podspec` from the
+app's `node_modules` and copies its search paths for the framework. Only the
+search paths are copied; the link flags stay with RNSentry, so Sentry is linked
+once, and a new Sentry release needs no release of this module. This needs
+`@sentry/react-native` 8.29.0 or later with `SENTRY_USE_XCFRAMEWORK` unset;
+otherwise `pod install` stops with an error.
 
 **Metrics first, one metric per measurement, bucketed device tags.** Reasons
 in "Metrics" and "Device tags". A `debug` window is bounded by the user and
