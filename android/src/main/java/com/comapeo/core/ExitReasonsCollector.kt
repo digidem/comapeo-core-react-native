@@ -27,7 +27,7 @@ internal data class ExitRecord(
  * Decoded emission for one exit record: a `comapeo.app.exit` count of 1 with
  * these attributes, plus — when the OS supplied them — the footprint at death
  * as distributions (Explore cannot group by the numeric `rss_kb` / `pss_kb`
- * attributes; see docs/sentry-integration.md).
+ * attributes; see docs/SENTRY.md, "App-exit telemetry").
  */
 internal data class ExitReasonMetric(
     val attributes: Map<String, Any>,
@@ -60,7 +60,7 @@ internal data class AnchorSnapshot(
  * record newer than the per-process high-water timestamp — metrics, not
  * events, because the goal is aggregate statistics ("which OEMs kill our
  * process hardest"), not per-incident triage in the Issues UI. Attribute
- * taxonomy in `docs/sentry-integration.md`.
+ * taxonomy in `docs/SENTRY.md`, "App-exit telemetry".
  *
  * Two callers — main process ([ComapeoCoreApplicationLifecycleListener]) and
  * the FGS process ([ComapeoCoreService]) — each reporting its own process
