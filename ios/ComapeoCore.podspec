@@ -11,8 +11,9 @@ Pod::Spec.new do |s|
   s.author         = package['author']
   s.homepage       = package['homepage']
   # iOS-only. tvOS and visionOS aren't supported targets — the per-addon
-  # xcframeworks emitted by `scripts/build-backend.ts` only contain iOS
-  # device + simulator slices, and the wider build pipeline assumes the
+  # xcframeworks emitted by `scripts/build-backend.ts` only contain arm64
+  # device and arm64 simulator slices (see `IOS_ARCHS` in
+  # `scripts/lib/prebuilds.ts`), and the wider build pipeline assumes the
   # nodejs-mobile xcframework's iOS slices.
   s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.4'
@@ -46,11 +47,16 @@ Pod::Spec.new do |s|
   # `.framework` at build time.
   s.vendored_frameworks = ['NodeMobile.xcframework', 'Frameworks/*.xcframework']
 
+  # The vendored xcframeworks have no x86_64 simulator slice. The app target
+  # needs the exclusion too: its embed step copies them for the app's ARCHS.
+  simulator_archs = { 'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => '$(inherited) x86_64' }
+  s.user_target_xcconfig = simulator_archs
+
   # Swift/Objective-C compatibility
   s.pod_target_xcconfig = {
     'DEFINES_MODULE' => 'YES',
     'ENABLE_BITCODE' => 'NO',
-  }
+  }.merge(simulator_archs)
 
   if !(defined?(Expo::PackagesConfig) && Expo::PackagesConfig.instance.try_link_with_prebuilt_xcframework(s))
     s.source_files = "*.{h,m,mm,swift,hpp,cpp}"

@@ -91,7 +91,7 @@ class NodeJSService {
 
     /// Cache read for the master key derived from the rootkey; nil on a
     /// miss, in which case the init frame carries the rootkey only and the
-    /// backend derives (docs/master-key-cache-plan.md §4).
+    /// backend derives (docs/KEY-STORAGE.md, "The master-key cache").
     typealias MasterKeyCacheProvider = (_ rootKey: Data) -> Data?
 
     /// Cache write for the master key the backend sends back after deriving
