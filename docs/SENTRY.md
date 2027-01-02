@@ -503,7 +503,8 @@ Four gauges, in bytes, report the backend's memory footprint:
 - All four also carry `device_class` and `os_major`, and sit at the diagnostic
   tier (see "Decisions").
 
-How to read the numbers is in [BENCHMARKING.md](./BENCHMARKING.md).
+How to read the numbers, and how to compare two builds on a device, is in
+[BENCHMARKING.md](./BENCHMARKING.md).
 
 In Sentry, open Explore → Metrics, pick the metric and group by any attribute
 it carries. Traces are under Explore → Traces.

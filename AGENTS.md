@@ -85,6 +85,6 @@ Copied unchanged from [`expo/skills`](https://github.com/expo/skills) (re-sync f
 - [`docs/BUILD.md`](docs/BUILD.md): the backend build and native addon packaging and loading.
 - [`docs/TESTING.md`](docs/TESTING.md): test layers, CI workflows, the merge queue, the e2e device suite.
 - [`docs/SENTRY.md`](docs/SENTRY.md): telemetry.
-- [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md): reading the backend's memory figures.
+- [`docs/BENCHMARKING.md`](docs/BENCHMARKING.md): the backend's memory figures and comparing two builds on a device (`npm run bench:android`).
 - [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md): root key storage and the master-key cache.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md): decision records, starting with the choice of runtime.

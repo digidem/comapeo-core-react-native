@@ -57,6 +57,7 @@ lockfile. Dependency changes usually touch both.
 | `backend:install` | `npm ci` in `backend/` |
 | `backend:build` | Install and bundle the backend for both platforms |
 | `open:ios`, `open:android` | Open the integration app in Xcode or Android Studio (run a prebuild first) |
+| `bench:android`, `bench:report` | Measure the backend's boot memory and time on an Android device, and compare two result files; see [docs/BENCHMARKING.md](./docs/BENCHMARKING.md) |
 
 The test scripts are in the next section. The lifecycle scripts run on their
 own: `prepare` (on `npm install`) writes the version file, checks the Sentry
