@@ -89,7 +89,7 @@ final class ComapeoPrefs {
 
     /// Write the toggle. An off → on flip stamps the exit-telemetry reset
     /// anchor so MetricKit exit windows covering the opted-out period are
-    /// never reported after re-enable (§9b.9).
+    /// never reported after re-enable.
     func writeDiagnosticsEnabled(_ value: Bool) {
         if value && !readDiagnosticsEnabled() {
             store.setDouble(Key.exitTelemetryResetAtMs, now())

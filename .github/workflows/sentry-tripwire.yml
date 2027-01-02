@@ -7,7 +7,7 @@ name: Sentry Tripwire
 # This workflow only runs the API-polling script. It does NOT build or
 # launch an app: launch a build pointed at the test DSN yourself (local
 # device/emulator or a BrowserStack session, per
-# docs/sentry-release-smoke.md), then dispatch this with the same
+# docs/SENTRY.md, "Release smoke check"), then dispatch this with the same
 # environment (or trace id) the build sends. Building + driving an
 # emulator in CI was judged disproportionate for a manual pre-release
 # check — see the discussion on #69.
@@ -56,6 +56,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: package.json
+          # Don't save an npm cache from main: this job installs little or
+          # nothing, and a near-empty entry under the shared lockfile key would
+          # stop PR and merge-queue runs from saving a useful one.
+          package-manager-cache: false
 
       # The script is dependency-free (built-in fetch), so no npm install.
       - name: Run tripwire

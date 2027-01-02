@@ -6,7 +6,7 @@
 // promise and the process exits); `masterKey` is a native-side cache of an
 // expensive derivation, so a malformed one degrades to re-deriving from the
 // rootkey — loud, but never a boot failure. See
-// docs/master-key-cache-plan.md §3.1.
+// docs/KEY-STORAGE.md, "The init frame".
 //
 // Nothing here may put key material in a message: these strings reach the
 // logs and Sentry.

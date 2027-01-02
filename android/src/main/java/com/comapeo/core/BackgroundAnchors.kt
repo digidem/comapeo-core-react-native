@@ -59,7 +59,7 @@ internal class BackgroundAnchors(
 
     /**
      * Reset the exit-telemetry anchors to [nowMs] on a diagnostics /
-     * application-usage-data off → on flip (§9b.9): the high-water marks so
+     * application-usage-data off → on flip: the high-water marks so
      * exits recorded during the opted-out window are never reported, and the
      * duration anchors so post-re-enable exits can't report durations
      * spanning it. `backgrounded_at` stays — the fresh `foregrounded_at`
