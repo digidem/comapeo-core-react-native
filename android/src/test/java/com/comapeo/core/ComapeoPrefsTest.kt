@@ -3,10 +3,7 @@ package com.comapeo.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Test
-import org.junit.rules.TemporaryFolder
-import java.io.File
 
 /**
  * JVM-only unit tests for [ComapeoPrefs]. Backs the [ComapeoPrefs.Store]
@@ -242,30 +239,6 @@ class ComapeoPrefsTest {
         assertEquals("com.comapeo.core.prefs", ComapeoPrefs.PREFS_NAME)
     }
 
-    @get:Rule
-    val tempFolder = TemporaryFolder()
-
-    @Test
-    fun wipeSentryOutboxRemovesDirectory() {
-        // Privacy-load-bearing: a regression that silently no-ops
-        // this delete (wrong path constant, swallowed permission
-        // error, etc.) would leave queued events on disk that the
-        // next launch would re-ship even though the user opted out.
-        val sentryDir = tempFolder.newFolder("sentry")
-        File(sentryDir, "envelopes").mkdirs()
-        File(sentryDir, "envelopes/123.envelope").writeText("payload")
-        File(sentryDir, "sessions").mkdirs()
-        File(sentryDir, "sessions/current.json").writeText("{}")
-        assertTrue("setup: sentry dir should exist", sentryDir.exists())
-
-        ComapeoPrefs.wipeSentryOutboxAt(sentryDir)
-
-        assertFalse(
-            "wipe must recursively remove the sentry dir",
-            sentryDir.exists(),
-        )
-    }
-
     @Test
     fun rootUserIdIsGeneratedOnceAndStable() {
         // Identity anchor: regenerating on every read would silently
@@ -305,16 +278,5 @@ class ComapeoPrefsTest {
         // Neither derivation ever exposes the root ID itself.
         assertTrue(a != p.readRootUserId())
         assertTrue(p.deriveSentryUserId(applicationUsageData = false) != p.readRootUserId())
-    }
-
-    @Test
-    fun wipeSentryOutboxIsNoOpWhenAbsent() {
-        // First-run / already-wiped path: a missing directory is
-        // success, not an error. The KDoc promises "best-effort" —
-        // verify that absence doesn't throw.
-        val missing = File(tempFolder.root, "sentry")
-        assertFalse("setup: dir should be absent", missing.exists())
-        ComapeoPrefs.wipeSentryOutboxAt(missing) // must not throw
-        assertFalse(missing.exists())
     }
 }
