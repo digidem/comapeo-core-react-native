@@ -41,6 +41,24 @@ final class NodeJSServiceTests: XCTestCase {
         return makeMockNodeService(socketDir: testDir)
     }
 
+    // MARK: - Backup exclusion
+
+    private func isExcludedFromBackup(_ path: String) throws -> Bool {
+        let url = URL(fileURLWithPath: path, isDirectory: true)
+        return try url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true
+    }
+
+    /// The flag is lost with the directory, so a launch must set it on a
+    /// directory it did not create.
+    func testExistingStorageDirIsExcludedFromBackup() throws {
+        let storageDir = (testDir as NSString).appendingPathComponent("private-storage")
+        try FileManager.default.createDirectory(atPath: storageDir, withIntermediateDirectories: true)
+        XCTAssertFalse(try isExcludedFromBackup(storageDir))
+
+        _ = makeMockNodeService(socketDir: testDir, privateStorageDir: storageDir)
+        XCTAssertTrue(try isExcludedFromBackup(storageDir))
+    }
+
     // MARK: - Per-component lifecycle tests
     //
     // These exercise the previously-broken paths the per-component
@@ -81,6 +99,21 @@ final class NodeJSServiceTests: XCTestCase {
         // Once in ERROR, start()/stop() are refused.
         service.start()
         XCTAssertEqual(service.state, .error)
+    }
+
+    func testMissingRootKeyWithBackendDataDerivesItsOwnPhase() throws {
+        let (service, _) = makeMockNodeService(
+            socketDir: testDir,
+            rootKeyProvider: { throw RootKeyStore.RootKeyError.missingWithBackendData }
+        )
+        let errorExpectation = expectation(description: "Derived to error")
+        service.onStateChange = { if $0 == .error { errorExpectation.fulfill() } }
+
+        let backend = try startServiceWithMockBackend(service)
+        defer { backend.stop() }
+        wait(for: [errorExpectation], timeout: 5)
+
+        XCTAssertEqual(service.getLastError()?.phase, "rootkey-missing")
     }
 
     /// Native-local rootkey load failure during the boot handshake.

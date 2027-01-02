@@ -82,7 +82,9 @@ public class AppLifecycleDelegate: ExpoAppDelegateSubscriber {
                 : nil
         },
         rootKeyProvider: {
-            try AppLifecycleDelegate.rootKeyStore.loadOrInitialize()
+            try AppLifecycleDelegate.rootKeyStore.loadOrInitialize(
+                dataDirectory: resolvePrivateStorageDir()
+            )
         },
         masterKeyCacheProvider: { rootKey in
             AppLifecycleDelegate.rootKeyStore.loadMasterKey(rootKey: rootKey)

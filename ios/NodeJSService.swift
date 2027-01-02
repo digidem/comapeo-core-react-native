@@ -46,8 +46,8 @@ class NodeJSService {
 
     /// Detail attached to `.error` transitions. `phase` mirrors backend
     /// phase strings (`listen-control`, `init`, `construct`, `runtime`)
-    /// plus local ones (`rootkey`, `starting-timeout`, `shutdown-timeout`,
-    /// `node-runtime-unexpected`, `node-runtime`).
+    /// plus local ones (`rootkey`, `rootkey-missing`, `starting-timeout`,
+    /// `shutdown-timeout`, `node-runtime-unexpected`, `node-runtime`).
     struct ErrorInfo: Equatable {
         let phase: String
         let message: String
@@ -236,7 +236,24 @@ class NodeJSService {
 
         try? FileManager.default.createDirectory(atPath: socketDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(atPath: privateStorageDir, withIntermediateDirectories: true)
+        excludeStorageFromBackup()
         deleteSocketFiles()
+    }
+
+    /// Set on every launch: the flag is lost if the directory is recreated.
+    private func excludeStorageFromBackup() {
+        var url = URL(fileURLWithPath: privateStorageDir, isDirectory: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+            try url.setResourceValues(values)
+        } catch {
+            logCapture(
+                category: SentryCategories.boot,
+                message: "could not exclude backend storage from backup: \(error.localizedDescription)",
+                level: .warning
+            )
+        }
     }
 
     // MARK: - Derivation
@@ -525,6 +542,8 @@ class NodeJSService {
             if let span = rootkeySpan {
                 SentryNativeBridge.finishSpan(span, status: .internalError)
             }
+            let phase = (error as? RootKeyStore.RootKeyError)?.phase
+                ?? RootKeyStore.phaseRootKey
             // Same scope as the JS adapter's capture — Sentry
             // fingerprinting de-dupes; the phase tag splits this from
             // other ERROR causes.
@@ -533,12 +552,12 @@ class NodeJSService {
                 error: error,
                 message: "Failed to load rootkey",
                 tags: [
-                    SentryTags.phase: "rootkey",
+                    SentryTags.phase: phase,
                     SentryTags.state: "ERROR",
                     SentryTags.source: "rootkey-store",
                 ]
             )
-            let info = ErrorInfo(phase: "rootkey", message: error.localizedDescription)
+            let info = ErrorInfo(phase: phase, message: error.localizedDescription)
             sendErrorNativeFrame(phase: info.phase, message: info.message)
             applyAndEmit(error: info) {
                 self.backendState = .error(phase: info.phase, message: info.message)

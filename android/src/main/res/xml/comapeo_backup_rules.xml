@@ -1,10 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Pre-Android-12 backup exclusion for the rootkey-bearing
-  SharedPreferences. Wired via android:fullBackupContent in
-  AndroidManifest.xml. Android 12+ also honours
-  comapeo_data_extraction_rules.xml.
+  Android 11 and below. Keep in step with comapeo_data_extraction_rules.xml;
+  docs/KEY-STORAGE.md ("Backups, restores and reinstalls") explains each entry.
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="comapeo-core.xml" />
+    <exclude domain="sharedpref" path="SecureStore.xml" />
+    <exclude domain="file" path="sqlite-dbs" />
+    <exclude domain="file" path="core-storage" />
+    <exclude domain="file" path="maps" />
+    <exclude domain="file" path="nodejs-project" />
 </full-backup-content>

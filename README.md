@@ -208,6 +208,15 @@ the app or prompt the user for you. What a host app can do is:
    read, for example), relaunching will not fix it. Count failures across
    launches and, after a few, show a screen that tells the user to contact
    support, rather than asking them to relaunch again.
+4. Treat `errorPhase === "rootkey-missing"` as permanent from the first
+   time you see it: relaunching never fixes it. The module's data is on the
+   device but its root key is not, so the existing projects cannot be
+   opened or synced. Clearing the app's data (on iOS, deleting and
+   reinstalling the app) starts again as a new device, but it destroys
+   everything on the device that has not synced to another one, so send the
+   user to support before offering it.
+   [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md#when-the-root-key-is-missing)
+   says what can still be read without the key.
 
 How it plays out differs by platform:
 
@@ -557,25 +566,43 @@ guides. If you set a release name in your own Sentry tooling, use the same one
 the plugin uses (its default, or the `release` option), so events from every
 layer land in the same release.
 
-## Android backup rules
+## Backups and device transfer
+
+The module keeps the root key and all of the backend's data out of cloud
+backups and device-to-device transfers, on both platforms. The root key never
+leaves the device, and without it the projects in the data cannot be opened.
+So after a restore or a move to a new phone the module starts as a new device
+with no projects, and the user gets their data back by being invited to their
+projects again and syncing. The module does not change how your app's own
+storage is backed up, so that may still arrive on the new phone.
+[`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md#backups-restores-and-reinstalls)
+lists what is excluded and what each backup route carries.
+
+On iOS there is nothing to configure.
+
+### Android backup rules
 
 The module's manifest sets `android:dataExtractionRules` and
-`android:fullBackupContent` to keep the `comapeo-core.xml` preferences file out
-of cloud backup and device-to-device transfer. That file holds the encrypted
-root key, and the key that decrypts it never leaves the device's Android
-Keystore (the system store for keys that cannot be exported), so a restored
-copy could not be used anyway. [`docs/KEY-STORAGE.md`](docs/KEY-STORAGE.md)
-explains the key storage.
+`android:fullBackupContent`, and the manifest merger applies them to your app.
+Setting `android:allowBackup="false"` does not replace them: on Android 12+
+some manufacturers still run device-to-device transfer for such apps.
 
-If your app sets either attribute itself, the manifest merger fails with a
-"different value declared" error. To fix it:
+If your app sets either attribute itself, or uses a library whose config
+plugin does (`expo-secure-store`, for example), the manifest merger fails with
+a "different value declared" error. To fix it, either:
 
-1. Add `<exclude domain="sharedpref" path="comapeo-core.xml" />` under both
-   `<cloud-backup>` and `<device-transfer>` in your data extraction rules, and
-   under `<full-backup-content>` in your full backup rules. The module's own
-   files are in [`android/src/main/res/xml/`](android/src/main/res/xml/).
-2. Add `tools:replace="android:dataExtractionRules,android:fullBackupContent"`
-   to your app's `<application>` tag.
+- point your `<application>` at the module's files,
+  `android:dataExtractionRules="@xml/comapeo_data_extraction_rules"` and
+  `android:fullBackupContent="@xml/comapeo_backup_rules"`, which then pick up
+  any change in a later release of the module; or
+- copy every `<exclude>` from the module's files in
+  [`android/src/main/res/xml/`](android/src/main/res/xml/) into your own
+  rules, under `<cloud-backup>`, `<device-transfer>` and
+  `<full-backup-content>`, and check them again when you upgrade the module.
+
+In both cases add
+`tools:replace="android:dataExtractionRules,android:fullBackupContent"` to
+your `<application>` tag.
 
 ## Contributing
 

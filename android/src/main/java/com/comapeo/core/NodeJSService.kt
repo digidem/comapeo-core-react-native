@@ -64,6 +64,12 @@ fun extractedAssetName(assetName: String): String =
     if (assetName.endsWith(".gz$ANDROID_GZ_MASK")) assetName.removeSuffix(ANDROID_GZ_MASK)
     else assetName
 
+/** The boot error for a failed root key load; a missing key keeps its own phase. */
+internal fun rootKeyErrorInfo(e: Exception) = NodeJSService.ErrorInfo(
+    (e as? RootKeyException)?.phase ?: RootKeyStore.PHASE_ROOTKEY,
+    e.message ?: e.javaClass.simpleName,
+)
+
 /** Bound on `ipcDeferred.await()` in [sendErrorNativeFrame] so a never-completing
  *  deferred (FGS failed before NodeJSIPC was constructed) doesn't pin a coroutine. */
 private const val SEND_ERROR_NATIVE_TIMEOUT_MS = 2_000L
@@ -110,7 +116,7 @@ class NodeJSService(
      * `{type:"error",phase,message,…}` frame or synthesized on unexpected exit.
      * `phase` is one of the backend's boot-phase strings (`listen-control`, `init`,
      * `construct`, `runtime`) or a local phase (`extract-assets`, `rootkey`,
-     * `starting-timeout`, `node-runtime`, `node-runtime-unexpected`).
+     * `rootkey-missing`, `starting-timeout`, `node-runtime`, `node-runtime-unexpected`).
      */
     data class ErrorInfo(val phase: String, val message: String)
 
@@ -743,13 +749,14 @@ class NodeJSService(
         }
         val store = RootKeyStore(applicationContext)
         val rootKeyBytes: ByteArray = try {
-            val result = store.loadOrInitialize()
+            val result = store.loadOrInitialize(File(dataDir))
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.setSpanData(sp, "generated", result.generated)
                 SentryFgsBridge.finishSpan(sp, "ok")
             }
             result.key
         } catch (e: Exception) {
+            val info = rootKeyErrorInfo(e)
             // FGS-scope capture; the same exception is re-captured on the main-process
             // JS adapter via error-native re-broadcast — Sentry de-dupes by fingerprint.
             logException(
@@ -757,7 +764,7 @@ class NodeJSService(
                 e,
                 message = "Failed to load rootkey",
                 tags = mapOf(
-                    SentryTags.PHASE to "rootkey",
+                    SentryTags.PHASE to info.phase,
                     SentryTags.STATE to "ERROR",
                     SentryTags.SOURCE to "rootkey-store",
                 ),
@@ -765,7 +772,6 @@ class NodeJSService(
             bootSpans.remove("rootkey-load")?.let { sp ->
                 SentryFgsBridge.finishSpan(sp, "internal_error")
             }
-            val info = ErrorInfo("rootkey", e.message ?: e.javaClass.simpleName)
             sendErrorNativeFrame(info.phase, info.message)
             applyAndEmit(error = info) {
                 it.copy(backendState = BackendState.Error(info.phase, info.message))
@@ -976,6 +982,8 @@ class NodeJSService(
     }
 
     private fun shouldCopyAssets(): Boolean {
+        // Backup rules exclude the directory but not the marker below.
+        if (!nodeProjectDir.isDirectory) return true
         val prefs = getSharedPreferences(sharedPrefsName, MODE_PRIVATE)
         val lastUpdateTime = prefs.getLong(APK_LAST_UPDATE_TIME_KEY, -1)
         val currentUpdateTime = packageManager.getPackageInfo(packageName, 0).lastUpdateTime

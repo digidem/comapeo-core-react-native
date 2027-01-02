@@ -291,6 +291,7 @@ files are authoritative.
 | `listen-control`, `init`, `construct`, `boot` | backend | A boot step failed: opening the control socket; a bad `init` frame; building the key manager, the manager or the RPC socket; anything else during boot. |
 | `runtime` | backend | An uncaught exception or unhandled promise rejection. |
 | `rootkey` | native | The root key could not be loaded. |
+| `rootkey-missing` | native | There is no root key but the backend's databases exist. Relaunching does not fix it. See [KEY-STORAGE.md](./KEY-STORAGE.md#when-the-root-key-is-missing). |
 | `starting-timeout` | native | No `ready` within 30 s. |
 | `extract-assets`, `node-runtime` | native | The bundle could not be copied (Android), or Node could not be started. |
 | `shutdown-timeout` | native, iOS | Node did not exit within the stop timeout. |
@@ -497,7 +498,7 @@ One line per tracked file of the module itself: `src/`, `backend/`,
 - `AndroidManifest.xml`: permissions, the `:ComapeoCore` service, backup exclusions.
 - `cpp/jni-bridge.cpp`: JNI bridge: sets environment variables, starts Node, sends its output to logcat (Android's system log).
 - `cpp/log.cpp`, `cpp/log.h`: logcat helper for the bridge.
-- `res/`: notification icon and text (en, es, pt), and the backup rules that exclude the key file.
+- `res/`: notification icon and text (en, es, pt), and the backup rules that exclude the keys and the backend's data.
 - `java/com/comapeo/core/ComapeoCoreModule.kt`: the Expo module in the main app process: socket clients, JS-visible state, native functions.
 - `…/ComapeoCorePackage.kt`: registers the two lifecycle listeners with Expo.
 - `…/ComapeoCoreReactActivityLifecycleListener.kt`: sends the service an intent on activity resume and pause.
