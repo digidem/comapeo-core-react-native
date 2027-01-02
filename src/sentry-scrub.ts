@@ -57,8 +57,9 @@ const SCRUB_PATTERNS: RegExp[] = [
   // `\w*` reaches identifiers that only end in the marker — `cachedMasterKey`
   // is a real local in backend/index.js — while the trailing `\b` still
   // keeps innocent words like `masterkeyboard` out.
-  // A Buffer or typed array printed by util.inspect or JSON is redacted whole.
-  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?(?:<Buffer[^>]*>|(?:\w*Array\(\d+\)\s*)?\[[^\]]*\]|\{[^}]*\}|[^\s,;&"']+)/gi,
+  // A Buffer or typed array printed by util.inspect or JSON is redacted whole,
+  // and to the end of the string when its closer was cut off.
+  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?(?:<Buffer[^>]*>?|(?:\w*Array\(\d+\)\s*)?\[[^\]]*\]?|\{[^}]*\}?|[^\s,;&"']+)/gi,
   // NOTE: there is deliberately NO value-shape rule for bare (unmarked)
   // rootkey-like tokens. A broad base64 rule over-matched trace ids and
   // type names, and an exact-shape rule is coupled to one encoding of the
