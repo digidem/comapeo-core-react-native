@@ -13,7 +13,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
-import android.widget.Toast
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -45,6 +45,8 @@ class ComapeoCoreService : Service() {
     private var debug: Boolean = false
     private var deviceTags: DeviceTags? = null
     private var sentryUserId: String? = null
+    /** Snapshot from prefs at cold start; any later intent is authoritative. */
+    private var notificationContent = ServiceNotificationContent()
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     /** Active self-terminate watchdog (see [onNodeStateChange]). Armed at most once
@@ -55,20 +57,15 @@ class ComapeoCoreService : Service() {
     private var selfTerminateJob: Job? = null
 
     companion object {
+        // Channel behaviour (importance, sound, badge) is frozen per install once
+        // created, so any change to those attributes needs a new id.
         const val CHANNEL_ID = "ComapeoServiceChannel"
         const val NOTIFICATION_ID = 1
         const val COMAPEO_SOCKET_FILENAME = "comapeo.sock"
         const val CONTROL_SOCKET_FILENAME = "control.sock"
 
-        /**
-         * Grace between a terminal ERROR and the FGS killing its own process
-         * (see [onNodeStateChange]). Long enough that the normal teardown wins
-         * when it can — backend error frame → `process.exit(1)` → `onComplete` →
-         * `stopService` — and that the FGS-side `error-native` → `error` frame
-         * round-trip (~100ms–2s, ARCHITECTURE §5.7) reaches the main app process
-         * for precise attribution before the kill. Short enough that a hung
-         * process doesn't linger holding the runtime.
-         */
+        /** Lets the `error-native` → `error` round-trip (~100 ms–2 s) reach the
+         *  main app process before [onNodeStateChange] stops the service. */
         const val SELF_TERMINATE_GRACE_MS = 3_000L
 
         /** The runtime gate for the FGS notification on API 33+. Below 33
@@ -80,6 +77,90 @@ class ComapeoCoreService : Service() {
                 context,
                 Manifest.permission.POST_NOTIFICATIONS,
             ) == PackageManager.PERMISSION_GRANTED
+
+        /** Sends [action] to the service with the host's wording attached. The
+         *  caller must be foregrounded: a background `startForegroundService`
+         *  throws in the caller's process on API 31+. */
+        fun send(context: Context, action: Actions, content: ServiceNotificationContent) {
+            val intent = content.applyTo(Intent(context, ComapeoCoreService::class.java))
+            intent.action = action.name
+            // Cross-process monotonic stamp the FGS reads to backdate the boot.fgs-launch span.
+            intent.putExtra(EXTRA_SERVICE_START_ELAPSED_MS, SystemClock.elapsedRealtime())
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        // Serialises persisted-wording reads and writes with their sends, so a
+        // lifecycle intent can never carry an older snapshot after a newer one.
+        private val contentLock = Any()
+
+        /** Sends [action] with the host's persisted wording attached. */
+        fun sendWithPersistedContent(context: Context, action: Actions) {
+            synchronized(contentLock) {
+                send(context, action, ServiceNotificationContent.read(ServiceNotificationContent.store(context)))
+            }
+        }
+
+        /** Persists [content] and, while the app is foregrounded, re-sends it so
+         *  the shade updates at once; otherwise the next lifecycle intent carries it. */
+        fun setNotificationContent(context: Context, content: ServiceNotificationContent) {
+            synchronized(contentLock) {
+                content.write(ServiceNotificationContent.store(context))
+                val foregrounded = ProcessLifecycleOwner.get()
+                    .lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                if (!foregrounded) return
+                try {
+                    send(context, Actions.USER_FOREGROUND, content)
+                } catch (e: IllegalStateException) {
+                    log("setNotificationContent: deferred to next foreground: ${e.message}")
+                }
+            }
+        }
+
+        /** Idempotent; a re-create updates only the name and description, which
+         *  is how a system-language change reaches Settings. */
+        internal fun ensureNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                context.getString(R.string.comapeo_core_notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = context.getString(R.string.comapeo_core_notification_channel_description)
+                setSound(null, null)
+                // A status notification, not something to read: no launcher dot or count.
+                setShowBadge(false)
+            }
+            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .createNotificationChannel(channel)
+        }
+
+        internal fun buildNotification(
+            context: Context,
+            content: ServiceNotificationContent,
+        ): Notification {
+            val body = content.body ?: context.getString(R.string.comapeo_core_notification_body)
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setContentTitle(content.title ?: context.getString(R.string.comapeo_core_notification_title))
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setSmallIcon(R.drawable.ic_map_pin)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setShowWhen(false)
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.let { launch ->
+                builder.setContentIntent(
+                    PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_IMMUTABLE),
+                )
+            }
+            return builder.build()
+        }
     }
 
     override fun onCreate() {
@@ -91,6 +172,7 @@ class ComapeoCoreService : Service() {
         val sentryConfig = SentryConfig.loadFromManifest(applicationContext)
         val prefs = ComapeoPrefs.open(applicationContext)
         effectiveSentryConfig = if (prefs.readDiagnosticsEnabled()) sentryConfig else null
+        notificationContent = ServiceNotificationContent.read(ServiceNotificationContent.store(applicationContext))
 
         // Read debug + usage before SentryFgsBridge.init: readDebugEnabled()
         // may queue the auto_disabled breadcrumb, which init drains — read
@@ -171,6 +253,7 @@ class ComapeoCoreService : Service() {
         // the backend exists.
         val serviceStartElapsedMs =
             intent?.getLongExtra(EXTRA_SERVICE_START_ELAPSED_MS, -1L) ?: -1L
+        intent?.let { notificationContent = ServiceNotificationContent.fromIntent(it) }
 
         logCrumb(
             SentryCategories.FGS,
@@ -182,23 +265,18 @@ class ComapeoCoreService : Service() {
         )
 
         when (intent?.action) {
+            // startService re-posts the notification even when already started, so
+            // wording carried by the intent is applied either way. A USER_BACKGROUND
+            // intent can cold-start this process (the FGS was killed, then the app
+            // backgrounded); we were still launched via startForegroundService, so
+            // we must promote within the deadline — unless the OS forbids a
+            // background start, in which case startService stops us.
             Actions.USER_FOREGROUND.name -> {
-                if (startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_USER_FOREGROUND)) {
-                    updateNotification(true)
-                }
+                startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_USER_FOREGROUND)
             }
 
             Actions.USER_BACKGROUND.name -> {
-                // A USER_BACKGROUND intent can cold-start this process (the FGS was
-                // killed, then the app backgrounded). We were still launched via
-                // startForegroundService, so we must promote within the deadline —
-                // unless the OS forbids a background start, in which case startService
-                // stops us and we skip the notification update.
-                if (isServiceStarted) {
-                    updateNotification(false)
-                } else if (startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_USER_BACKGROUND)) {
-                    updateNotification(false)
-                }
+                startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_USER_BACKGROUND)
             }
 
             Actions.STOP.name -> {
@@ -219,14 +297,8 @@ class ComapeoCoreService : Service() {
             }
 
             null -> {
-                // System-driven restart (no intent): recover the foreground/background
-                // notification state from the app lifecycle.
-                val isAppInForeground = ProcessLifecycleOwner.get()
-                    .lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-                log("Service restarted by system - app in foreground: $isAppInForeground")
-                if (startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_SYSTEM_RESTART)) {
-                    updateNotification(isAppInForeground)
-                }
+                log("Service restarted by system")
+                startService(serviceStartElapsedMs, SentryTags.BOOT_KIND_SYSTEM_RESTART)
             }
 
             else -> log("Unknown action in received intent: ${intent.action}")
@@ -289,10 +361,7 @@ class ComapeoCoreService : Service() {
                 // fire during the flush window below.
                 nodeJSService.destroy()
             }
-            // node::Start is single-shot per process: the runtime can't be reused by a
-            // restart that reuses this process, so always tear the process down. The
-            // pending START_STICKY / restart intent cold-starts a fresh process with a
-            // clean runtime, sockets, and data dir.
+            // node::Start is single-shot per process, so the next start needs a fresh one.
             logCrumb(SentryCategories.FGS, "killProcess: FGS destroyed")
             // 2s flush — long enough to deliver under typical network, short enough
             // not to stall shutdown noticeably.
@@ -305,13 +374,14 @@ class ComapeoCoreService : Service() {
      *  a background-start restriction forced it to stop. */
     private fun startService(serviceStartElapsedMs: Long, bootKind: String): Boolean {
         log("Starting the foreground service")
-        val notification = createNotification(true)
+        ensureNotificationChannel(this)
+        val notification = buildNotification(this, notificationContent)
         // On API 33+ the FGS notification is suppressed without a runtime
         // POST_NOTIFICATIONS grant, which lets the system deprioritise or kill
         // the service. The host app is responsible for requesting the grant
         // (ComapeoCore.requestNotificationPermissionsAsync); here we only log
         // so a missing grant degrades gracefully instead of crashing. See
-        // docs/ForegroundService.md.
+        // README "Android foreground service".
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasPostNotificationsPermission(this)
         ) {
@@ -331,7 +401,7 @@ class ComapeoCoreService : Service() {
                 NOTIFICATION_ID,
                 notification,
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 } else {
                     0
                 },
@@ -367,31 +437,17 @@ class ComapeoCoreService : Service() {
         // Arms the self-terminate watchdog on a terminal ERROR. Set before start()
         // so an error during boot (rootkey, startup watchdog) is observed.
         nodeJSService.onStateChange = ::onNodeStateChange
-        Toast.makeText(this, "Service starting", Toast.LENGTH_SHORT).show()
         nodeJSService.start(nodeJSServiceCallback)
         isServiceStarted = true
         return true
     }
 
     /**
-     * FGS self-terminate watchdog. `node::Start` is single-shot per process, so a
-     * NodeJSService that reaches a terminal ERROR can't be restarted in place. An
-     * ERROR where the node thread is still alive — e.g. a startup-watchdog timeout
-     * whose `error-native` frame was dropped — would otherwise pin the process
-     * indefinitely, leaving the main app process parked at STARTING because the
-     * control socket never closes (the unbounded wait noted in ARCHITECTURE §5.7).
-     *
-     * We converge every ERROR to a dead process so recovery is uniform: the app
-     * re-foregrounds (`ReactActivityLifecycleListener.onResume` → `USER_FOREGROUND`)
-     * and cold-starts a fresh process. We go through `stopService()` (which calls
-     * `stopSelf`) rather than a bare kill, so `START_STICKY` stays cancelled — the
-     * user re-foregrounding is the recovery, not an OS-paced sticky restart.
-     *
-     * Most ERRORs already self-resolve (backend `process.exit(1)` → `onComplete` →
-     * `stopService`); the grace delay lets that path win, and the fire-time
-     * `isServiceStarted` recheck makes us a no-op when it does. This watchdog is
-     * the backstop for the node-still-alive case. ERROR is per-instance terminal,
-     * so `onStateChange(ERROR)` fires at most once and the job is armed once.
+     * Stops the service when ERROR leaves the node thread alive (e.g. a dropped
+     * `error-native` frame), which would otherwise hold the process and control
+     * socket open. `stopSelf` cancels the `START_STICKY` restart, so the next
+     * activity pause or resume starts a fresh process. A backend fatal never gets
+     * here: its `process.exit(1)` ends the process first and Android restarts it.
      */
     private fun onNodeStateChange(state: NodeJSService.State) {
         if (state != NodeJSService.State.ERROR || selfTerminateJob != null) return
@@ -422,61 +478,6 @@ class ComapeoCoreService : Service() {
         } catch (e: Exception) {
             log("Service stopped without being started: ${e.message}")
         }
-    }
-
-    private fun createNotification(isForeground: Boolean): Notification {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val notificationManager =
-                getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "CoMapeo Service channel",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Channel for foreground service"
-                setSound(null, null)
-            }
-            notificationManager.createNotificationChannel(channel)
-        }
-
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
-        val pendingIntent: PendingIntent =
-            PendingIntent.getActivity(this, 0, launchIntent, PendingIntent.FLAG_IMMUTABLE)
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("CoMapeo")
-            .setContentText("Monitoring for nearby devices")
-            .setContentIntent(pendingIntent)
-            .setProgress(100, 25, true)
-            .setSmallIcon(R.drawable.ic_map_pin)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setTicker("Ticker text")
-
-        if (!isForeground) {
-            builder.addAction(createStopAction())
-        }
-
-        return builder.build()
-    }
-
-    private fun updateNotification(isForeground: Boolean) {
-        val notification = createNotification(isForeground)
-        val notificationManager =
-            getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        notificationManager.notify(NOTIFICATION_ID, notification)
-    }
-
-    private fun createStopAction(): NotificationCompat.Action {
-        val stopIntent = Intent(this, ComapeoCoreService::class.java).apply {
-            action = Actions.STOP.name
-        }
-        val pendingIntent = PendingIntent.getService(
-            this,
-            0,
-            stopIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        return NotificationCompat.Action(R.drawable.ic_stop, "Stop", pendingIntent)
     }
 
     override fun onBind(p0: Intent): IBinder? {

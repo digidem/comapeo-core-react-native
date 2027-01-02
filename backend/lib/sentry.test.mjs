@@ -8,6 +8,7 @@ import {
   rpcHook,
   setSink,
   flush,
+  captureWarning,
   withSpan,
   withBootTrace,
   startSyncSessionTransaction,
@@ -285,6 +286,25 @@ test("initialScope carries the native-derived user.id on outgoing events", async
     "e15e7255ae360358",
     "event must carry the --sentryUserId value as user.id",
   );
+
+  await Sentry.close();
+});
+
+test("captureWarning sends a warning-level event tagged with its phase", async () => {
+  initSentry({ ...baseArgv, debug: false });
+
+  /** @type {any[]} */
+  const captured = [];
+  setSink((frame) => captured.push(frame));
+
+  captureWarning("init", "cached master key rejected");
+  await flush(2000);
+
+  const eventFrame = captured.find((f) => f.type === "sentry-event");
+  assert.ok(eventFrame, "no event frame reached the sink");
+  assert.equal(eventFrame.payload.level, "warning");
+  assert.equal(eventFrame.payload.message, "cached master key rejected");
+  assert.equal(eventFrame.payload.tags?.phase, "init");
 
   await Sentry.close();
 });

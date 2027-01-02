@@ -215,7 +215,7 @@ export function init({ Sentry: sdk, argv, envelopeToFrame: toFrame, storageDir }
   // all scope merges. Drops or redacts before envelopes leave Node.
   Sentry.addEventProcessor(scrubEvent);
 
-  // §9b.6: fresh free-memory/free-disk numbers on every backend event.
+  // Fresh free-memory/free-disk numbers on every backend event.
   // Usage tier only; the processor re-checks the live config per capture
   // (registrations outlive re-init, so gating here would leak across inits).
   Sentry.addEventProcessor(
@@ -354,7 +354,7 @@ export async function withSpan(op, fn) {
  * `null` when Sentry is off or `applicationUsageData` is off, so the
  * caller treats the handle as optional. `end` sets the only attributes
  * the transaction may carry — bucketed peer count, bucketed bytes,
- * outcome (§11.3) — never peer identities or project IDs. `startPhase`
+ * outcome — never peer identities or project IDs. `startPhase`
  * ends the previous phase child span and starts the next.
  *
  * @returns {SyncSessionTransaction | null}
@@ -407,6 +407,22 @@ export function captureFatal(phase, err, source) {
   if (!Sentry) return;
   try {
     Sentry.captureException(err, { tags: { phase, source } });
+  } catch (captureErr) {
+    console.error("Failed to capture Sentry event", captureErr);
+  }
+}
+
+/**
+ * Capture a non-fatal problem as a `warning`-level message, phase-tagged
+ * like `captureFatal`. Callers must keep secrets out of `message`.
+ *
+ * @param {string} phase
+ * @param {string} message
+ */
+export function captureWarning(phase, message) {
+  if (!Sentry) return;
+  try {
+    Sentry.captureMessage(message, { level: "warning", tags: { phase } });
   } catch (captureErr) {
     console.error("Failed to capture Sentry event", captureErr);
   }

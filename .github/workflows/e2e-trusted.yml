@@ -15,6 +15,12 @@ name: E2E Tests (trusted)
 # that's automatic. The reusable workflow's steps come from the base branch and
 # its secret-handling test jobs use the base composite action, so a PR can only
 # influence what runs through the app build itself.
+#
+# GitHub blocks `pull_request_target` by default in public repos. This workflow
+# only starts while an Actions policy (Settings → Actions → Policies) allows the
+# event for this file; without it every run is a `startup_failure` with no jobs,
+# including the label resets below. Fork PRs need more than the policy. See
+# docs/TESTING.md §6.3.
 
 on:
   pull_request_target:
@@ -41,11 +47,11 @@ jobs:
       contents: read
       # Lets the reusable workflow's path-detection job list the PR's files.
       pull-requests: read
+      # OIDC for the Device Farm job's AWS role.
+      id-token: write
     uses: ./.github/workflows/e2e-reusable.yml
     with:
       ref: ${{ github.event.pull_request.head.sha }}
-      # Isolate untrusted builds from the shared cache scope.
-      cache_key_prefix: untrusted-${{ github.event.pull_request.number }}-
     secrets:
       BROWSERSTACK_USERNAME_TESTS: ${{ secrets.BROWSERSTACK_USERNAME_TESTS }}
       BROWSERSTACK_ACCESS_KEY_TESTS: ${{ secrets.BROWSERSTACK_ACCESS_KEY_TESTS }}

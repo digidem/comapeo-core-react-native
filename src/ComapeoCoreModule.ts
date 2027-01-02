@@ -7,6 +7,7 @@ import {
   type MessageErrorEventPayload,
   type MessageEventPayload,
   type NotificationPermissionResponse,
+  type ServiceNotificationContent,
   type StateChangeEventPayload,
 } from "./ComapeoCore.types.js";
 import type { MessagePortLike } from "rpc-reflector";
@@ -114,6 +115,11 @@ declare class ComapeoCoreModule extends NativeModule<ComapeoCoreModuleEvents> {
    * `granted` without prompting.
    */
   requestNotificationPermissionsAsync(): Promise<NotificationPermissionResponse>;
+  /**
+   * Persist the foreground-service notification wording and apply it to the
+   * running service. Android only; a no-op on iOS.
+   */
+  setServiceNotification(content: ServiceNotificationContent): Promise<void>;
 }
 
 // This call loads the native module object from the JSI.
@@ -213,7 +219,7 @@ const GRANTED_PERMISSION: NotificationPermissionResponse = {
  * The module exposes this so the host app can decide when (and whether) to
  * surface a rationale before requesting. The FGS notification is suppressed
  * on Android 13+ without this grant, which lets the system deprioritise or
- * kill the service — see `docs/ForegroundService.md`.
+ * kill the service — see README "Notification permission".
  *
  * Falls back to `granted` when the native module isn't available (test
  * contexts) so cross-platform host code never has to branch on platform.
@@ -229,7 +235,7 @@ export function getNotificationPermissionsAsync(): Promise<NotificationPermissio
  * Request the notification permission, showing the system dialog on
  * Android 13+ when the status is `undetermined`. The host app owns the
  * UX around this call (rationale, and the settings deep-link once
- * `canAskAgain` is `false`). See `docs/ForegroundService.md`.
+ * `canAskAgain` is `false`). See README "Notification permission".
  *
  * Falls back to `granted` when the native module isn't available (test
  * contexts).
@@ -239,6 +245,22 @@ export function requestNotificationPermissionsAsync(): Promise<NotificationPermi
     nativeModule.requestNotificationPermissionsAsync?.() ??
     Promise.resolve(GRANTED_PERMISSION)
   );
+}
+
+/**
+ * Set the wording of the Android foreground-service notification. Call it
+ * at startup and whenever the app's language changes; the module persists
+ * the last value, so the next cold start shows it from the first frame.
+ * Omitted fields fall back to the module defaults; passing `{}` resets to
+ * them. See README "Notification wording".
+ *
+ * No-op on iOS and where the native module lacks the method (test
+ * contexts), so host code never has to branch on platform.
+ */
+export function setServiceNotification(
+  content: ServiceNotificationContent,
+): Promise<void> {
+  return nativeModule.setServiceNotification?.(content) ?? Promise.resolve();
 }
 
 type MessagePortEvents = {
@@ -304,13 +326,26 @@ const noop = () => {};
 // ran still get traced; the `!parentSpan` short-circuit is the no-op
 // path. The trace headers it injects on `request.metadata` are
 // consumed by `backend/lib/comapeo-rpc.js`.
-// 30s aligns with NodeJSService's `startupTimeout` — covers cold-boot
-// RPC calls issued before the backend reaches STARTED (the message port
-// buffers, but rpc-reflector's per-call timer starts on invocation, so
-// the default 5s is shorter than a cold boot). After the watchdog fires,
-// the backend transitions to ERROR and in-flight calls fail via the
-// transport closing, not via this timeout.
+// Covers a cold boot (NodeJSService's 30s `startupTimeout`): rpc-reflector's
+// timer starts on invocation, before the message port has a backend to send to.
 const RPC_TIMEOUT_MS = 30_000;
+// `$member.invite()` resolves only when the invitee responds, so no timer fits.
+const coreRpcTimeout = (method: string[]) =>
+  method.join(".") === "$member.invite" ? Infinity : RPC_TIMEOUT_MS;
+
+export type RpcTimeoutDetails = {
+  method: string;
+  backendState: ComapeoState;
+  backendStateChanged: boolean;
+};
+// Read by the `/sentry` beforeSend to tag a timeout error the host captures.
+export const rpcTimeoutDetails = new WeakMap<object, RpcTimeoutDetails>();
+
+// Lets a timed-out call report whether the backend's state moved while it waited.
+let stateChangeCount = 0;
+nativeModule.addListener("stateChange", () => {
+  stateChangeCount++;
+});
 
 /**
  * `true` if there's an active span whose ROOT span op is meaningful
@@ -350,7 +385,7 @@ const debugTracingEnabled = (() => {
 export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
   messagePort,
   {
-    timeout: RPC_TIMEOUT_MS,
+    timeout: coreRpcTimeout,
     onRequestHook: (request, next) => {
       // Sentry-not-initialised guard. `isInitialized` lives in `@sentry/core`
       // and is reachable through the namespace at runtime but isn't on the
@@ -369,8 +404,23 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
       // caller may not want reported; deciding what's report-worthy is the
       // caller's job, at the call site. The metric layer no-ops when Sentry is
       // off. Per-RPC traces (below) only run under `debug`.
-      const recordMetric = (start: number, status: string) => {
-        rpcClientMetric(method, status, performance.now() - start);
+      const stateChangesAtCall = stateChangeCount;
+      const recordMetric = (start: number, status: string, error?: unknown) => {
+        const ms = performance.now() - start;
+        if (status !== "timeout") return rpcClientMetric(method, status, ms);
+        const backendState = nativeModule.getState();
+        const backendStateChanged = stateChangeCount !== stateChangesAtCall;
+        if (typeof error === "object" && error !== null) {
+          rpcTimeoutDetails.set(error, {
+            method,
+            backendState,
+            backendStateChanged,
+          });
+        }
+        rpcClientMetric(method, status, ms, {
+          backend_state: backendState,
+          backend_state_changed: backendStateChanged,
+        });
       };
 
       if (!sentryUp || !debugTracingEnabled) {
@@ -379,7 +429,7 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
         responsePromise
           .then(
             () => recordMetric(start, "ok"),
-            (error: unknown) => recordMetric(start, rpcStatusFor(error)),
+            (error: unknown) => recordMetric(start, rpcStatusFor(error), error),
           )
           .catch(noop);
         return;
@@ -430,7 +480,7 @@ export const comapeo: ComapeoCoreClientApi = createComapeoCoreClient(
               // Mark the span errored for tracing, but do not capture an issue
               // — see the metrics-only note on the non-debug path above.
               span.setStatus?.({ code: 2, message: "internal_error" });
-              recordMetric(start, rpcStatusFor(error));
+              recordMetric(start, rpcStatusFor(error), error);
             }
           },
         );

@@ -4,9 +4,9 @@
 // failures/warnings, so it is unit-testable with fixture JSON
 // (see sentry-tripwire-core.test.mjs).
 //
-// The expected boot-trace shape is documented in
-// docs/sentry-integration.md §7.3.2 and checked manually in
-// docs/sentry-release-smoke.md — keep the three in sync.
+// The expected boot-trace shape is documented in docs/SENTRY.md, "The boot
+// trace", and checked manually per "Release smoke check" in the same file —
+// keep them in sync.
 
 /** Child span ops expected inside the native `comapeo.boot` transaction. */
 const NATIVE_BOOT_SPANS = {
@@ -25,12 +25,16 @@ const NODE_BOOT_TRANSACTIONS = ["boot.loader-init", "boot.manager-init"];
 // src/sentry-scrub.ts. A match in an event that reached Sentry means the
 // scrubbers missed it (or were never installed).
 const PII_STRING_PATTERNS = [
-  /\broot[_-]?key\b\s*["']?\s*[:=]\s*[^\s,;&"']+/gi,
+  // The optional quote AFTER the separator matches the scrubbers': without it
+  // the quoted `{"masterKey":"…"}` init-frame shape slips past. The leading
+  // `\w*` reaches identifiers that only end in the marker.
+  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?[^\s,;&"']+/gi,
   /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/gi,
 ];
 
 /** Object keys that must never carry an unredacted value. */
-const PII_KEY_PATTERN = /^(rootkey|root_key|lat|lng|lon|latitude|longitude)$/i;
+const PII_KEY_PATTERN =
+  /^(\w*(root|master)[_-]?key|lat|lng|lon|latitude|longitude)$/i;
 
 const REDACTED = "[redacted]";
 

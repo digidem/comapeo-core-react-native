@@ -18,6 +18,7 @@ import * as Sentry from "@sentry/react-native";
 import {
   state,
   readSentryConfig,
+  rpcTimeoutDetails,
   readSentryPreferencesAtLaunch,
   readCurrentSentryPreferences,
   readRootUserIdNative,
@@ -193,8 +194,8 @@ export function setApplicationUsageData(value: boolean): Promise<void> {
  * unset). See [getDiagnosticsEnabled] for the saved-vs-active distinction.
  * This is the raw saved toggle; the 72h auto-off is applied natively at
  * launch, so a still-`true` value here means "on, pending the next-launch
- * expiry check". `debug` gates per-RPC traces, `@comapeo/core` OTel spans,
- * backend `consoleIntegration`, and `rpc.args` capture.
+ * expiry check". `debug` gates per-RPC traces, backend
+ * `consoleIntegration`, and `rpc.args` capture.
  */
 export function getDebugEnabled(): boolean {
   return livePreferences().debug;
@@ -356,7 +357,8 @@ export function initSentry(options: InitSentryOptions = {}): void {
   // PII scrubber — substring scan for rootKey + lat/lng markers across
   // every text field. Runs BEFORE any host `beforeSend` so a buggy or
   // malicious host never sees a raw payload.
-  const ourBeforeSend: BeforeSendHook = (event) => scrubEvent(event);
+  const ourBeforeSend: BeforeSendHook = (event, hint) =>
+    tagRpcTimeout(scrubEvent(event), hint);
   // URL-scrubbing breadcrumb hook: HTTP breadcrumbs reduced to
   // host-only so request paths/queries don't leak.
   const ourBeforeBreadcrumb: BeforeBreadcrumbHook = (crumb) =>
@@ -432,6 +434,21 @@ export function initSentry(options: InitSentryOptions = {}): void {
       globalScope.setTag(k, v);
     }
   }
+}
+
+/** Tags a captured RPC timeout error with the call that timed out. */
+function tagRpcTimeout(event: AnyEvent, hint: AnyHint): AnyEvent {
+  const error: unknown = hint?.originalException;
+  if (typeof error !== "object" || error === null) return event;
+  const details = rpcTimeoutDetails.get(error);
+  if (!details) return event;
+  event.tags = {
+    ...(event.tags as Record<string, unknown> | undefined),
+    [SentryTags.rpcMethod]: details.method,
+    [SentryTags.rpcBackendState]: details.backendState,
+    [SentryTags.rpcBackendStateChanged]: String(details.backendStateChanged),
+  };
+  return event;
 }
 
 function chainHook<T extends AnyEvent>(

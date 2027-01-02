@@ -3,8 +3,8 @@ import XCTest
 
 @testable import ComapeoCore
 
-/// Per-tier field assertions for `SentryScopeTier` — the §9b.3 context
-/// allowlists and the §9b.4 boot-transaction slimming, exercised on
+/// Per-tier field assertions for `SentryScopeTier` — the context
+/// allowlists and the boot-transaction slimming, exercised on
 /// constructed `Event`s the way the `beforeSend` hook receives them.
 final class SentryScopeTierTests: XCTestCase {
 
@@ -191,7 +191,7 @@ final class SentryScopeTierTests: XCTestCase {
         XCTAssertEqual(event.context?["culture"]?["locale"] as? String, "es_PE")
     }
 
-    // MARK: - Boot transaction slimming (§9b.4)
+    // MARK: - Boot transaction slimming
 
     private func bootTransactionEvent() -> Event {
         let event = Event()

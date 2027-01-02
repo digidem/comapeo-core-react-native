@@ -14,7 +14,8 @@
 // into a no-op: no auto-instrumentations were ever registered, the HTTP
 // transport is replaced by `sentry.js`'s IPC forwarding transport, and
 // fatals go through `index.js`'s own `handleFatal` handlers. See
-// `docs/sentry-core-migration-plan.md` for the full accounting.
+// "The backend's Sentry client is built from `@sentry/core`" in
+// `docs/DECISIONS.md`.
 //
 // The external contract is unchanged: `initSentry(argv, storageDir)`,
 // injecting an SDK namespace into `sentry.js`, which owns all the
@@ -26,6 +27,7 @@ import {
   addEventProcessor,
   applySdkMetadata,
   captureException,
+  captureMessage,
   consoleIntegration,
   continueTrace,
   createStackParser,
@@ -72,6 +74,7 @@ import * as sentry from "./sentry.js";
  *   init: (options: SentryInitOptions) => void,
  *   addEventProcessor: typeof addEventProcessor,
  *   captureException: typeof captureException,
+ *   captureMessage: typeof captureMessage,
  *   consoleIntegration: typeof consoleIntegration,
  *   continueTrace: typeof continueTrace,
  *   flush: typeof flush,
@@ -168,8 +171,7 @@ const appContextIntegration = defineIntegration(() => {
  * `nodeContext`, `childProcess`, `processSession`, `onUncaughtException`,
  * `onUnhandledRejection`) are either irrelevant in the FGS, replaced by
  * native-side context, or already covered by `index.js`'s own
- * `handleFatal` handlers. See the behaviour-deltas table in
- * `docs/sentry-core-migration-plan.md`.
+ * `handleFatal` handlers. See "The backend's SDK" in `docs/SENTRY.md`.
  *
  * @returns {import("@sentry/core").Integration[]}
  */
@@ -231,6 +233,7 @@ const SentryCoreSdk = {
   init,
   addEventProcessor,
   captureException,
+  captureMessage,
   consoleIntegration,
   continueTrace,
   flush,
