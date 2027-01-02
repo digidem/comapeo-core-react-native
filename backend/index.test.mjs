@@ -299,6 +299,19 @@ test("fatal: the first of two failures is the one reported", async (t) => {
   );
 });
 
+test("fatal: a shutdown that follows does not replace the error", async (t) => {
+  const backend = await bootBackend(t);
+
+  backend.control.send(
+    { type: "error-native", phase: "a", message: "first" },
+    { type: "shutdown" },
+  );
+
+  assert.equal(await backend.exit(), 1, backend.output());
+  await backend.control.closed();
+  assert.equal(backend.control.types().at(-1), "error");
+});
+
 test("init: a malformed rootKey is reported as an init-phase error", async (t) => {
   const backend = await spawnBackend(t);
   await backend.control.frame("started");

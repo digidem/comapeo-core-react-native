@@ -118,6 +118,8 @@ const controlIpcServer = new SimpleRpcServer({
     resolveInit({ rootKey: result.rootKey, masterKey: result.masterKey });
   },
   shutdown: () => {
+    // A fatal is already the terminal frame; `stopping` would replace it.
+    if (fatalHandled) return;
     shutdownPromise ??= shutdown();
   },
   /**
