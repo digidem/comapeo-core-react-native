@@ -323,13 +323,8 @@ removed, the fallback is to vendor sentry-cocoa's
 `Sources/Swift/Protocol/Codable/`.
 
 **The module is not pinned to a sentry-cocoa version.** It compiles against
-whichever one the app's `@sentry/react-native` ships, so re-check these symbols
-whenever that is bumped. `ios/ComapeoCore.podspec` depends on `RNSentry`
-(`@sentry/react-native`'s pod), reads `RNSentry.podspec` from the app's
-`node_modules` and copies its search paths for the `Sentry.xcframework` (a
-prebuilt framework) that RNSentry downloads. It needs `@sentry/react-native`
-8.29.0 or later with `SENTRY_USE_XCFRAMEWORK` unset; otherwise `pod install`
-stops with an error.
+whichever one the app's `@sentry/react-native` ships (see "Decisions"), so
+re-check these symbols whenever that is bumped.
 
 `ios/Package.swift` pins sentry-cocoa 9.30.0, the version 8.29.0 ships, so
 `swift test` compiles the bridge against the oldest supported version.
@@ -752,9 +747,13 @@ proposes moving this traffic off the control socket.
 sentry-cocoa is no longer published to CocoaPods after 9.19.1, and
 `@sentry/react-native` ships it as a prebuilt framework visible only to its own
 target and the app. A `Sentry` pod dependency here added a second copy and the
-build failed with duplicate definitions. Only the search paths are copied; the
-link flags stay with RNSentry, so Sentry is linked once, and a new Sentry
-release needs no release of this module.
+build failed with duplicate definitions. `ios/ComapeoCore.podspec` depends on
+`RNSentry` (`@sentry/react-native`'s pod), reads `RNSentry.podspec` from the
+app's `node_modules` and copies its search paths for the framework. Only the
+search paths are copied; the link flags stay with RNSentry, so Sentry is linked
+once, and a new Sentry release needs no release of this module. This needs
+`@sentry/react-native` 8.29.0 or later with `SENTRY_USE_XCFRAMEWORK` unset;
+otherwise `pod install` stops with an error.
 
 **Metrics first, one metric per measurement, bucketed device tags.** Reasons
 in "Metrics" and "Device tags". A `debug` window is bounded by the user and

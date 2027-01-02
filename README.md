@@ -16,12 +16,12 @@ development build.
 - Android 7.0 (API 24) or later; iOS 16.4 or later.
 - A Kotlin `MainApplication` on Android. The config plugin refuses to run on a
   Java one (see [Config plugin](#config-plugin)).
-- `@sentry/react-native` 8.29.0 or later, as a peer dependency. It must be
-  installed even if you do not use Sentry; it does nothing until you configure
-  it (see [Sentry](#sentry)). On iOS the module compiles against the Sentry
-  framework that `@sentry/react-native` downloads, so `pod install` stops with
-  an error on an older release, or if `SENTRY_USE_XCFRAMEWORK` is set to opt
-  out of that framework.
+- `@sentry/react-native` 8.x (8.29.0 or later), as a peer dependency. It must
+  be installed even if you do not use Sentry; it does nothing until you
+  configure it (see [Sentry](#sentry)). On iOS the module compiles against the
+  Sentry framework that `@sentry/react-native` downloads, so `pod install`
+  stops with an error on an older release, or if `SENTRY_USE_XCFRAMEWORK` is
+  set to opt out of that framework.
 
 `@comapeo/ipc` lists `@comapeo/core` as a peer dependency, so npm installs it
 in your app. Your app uses it only for types: the copy that runs is bundled
