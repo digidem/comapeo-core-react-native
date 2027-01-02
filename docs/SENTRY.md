@@ -66,6 +66,11 @@ Consequences of the split:
   Android app process, so the Kotlin `log()` helpers there write to logcat
   only. The one native emitter in that process is the exit-reason collector,
   which calls the SDK directly.
+- On Android 11 and later the app process's SDK reports ANRs ("app not
+  responding" kills) for both processes, from the system's exit history when
+  it starts. The foreground service's SDK has ANR reporting off there, so an
+  ANR in `:ComapeoCore` is reported when the app process next starts Sentry.
+  Below Android 11 each SDK watches its own process.
 - The backend sets `proc: fgs` in its initial scope on both platforms
   (`backend/lib/sentry.js`), so on iOS its events say `fgs` although Node runs
   in the app process.
@@ -138,10 +143,10 @@ on iOS). The JS getters and setters are in `src/sentry.ts`.
 - **Turning any toggle off** writes the value, then deletes the SDK's on-disk
   envelope caches (`<cacheDir>/sentry/` and `<cacheDir>/sentry-fgs/` on
   Android, `<Caches>/io.sentry/` on iOS), so envelopes queued but not yet sent
-  are dropped. On Android the foreground service has its own cache directory
-  because each SDK resends every envelope file it finds, including ones the
-  other process is still uploading, which sent some metrics twice. The SDK in the
-  current process stays initialised until the process ends.
+  are dropped. On Android the foreground service's SDK has its own cache
+  directory: two SDKs sharing one would resend each other's in-flight
+  envelopes. The SDK in the current process stays initialised until the
+  process ends.
 - **Turning diagnostics or usage data back on** resets the exit-telemetry
   anchors (see "App-exit telemetry").
 - **`debug` expires** 72 hours after it was last turned on. The check runs at

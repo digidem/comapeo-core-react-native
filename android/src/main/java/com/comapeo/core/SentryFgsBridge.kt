@@ -1,6 +1,7 @@
 package com.comapeo.core
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
@@ -82,11 +83,11 @@ object SentryFgsBridge {
 
             SentryAndroid.init(context.applicationContext) { options ->
                 options.dsn = config.dsn
-                // Not the default, which the main process's SDK also uses: each
-                // SDK resends any envelope file it finds, including ones the
-                // other process is still uploading.
+                // Own directory: two SDKs sharing one resend each other's in-flight envelopes.
                 options.cacheDirPath =
                     File(context.applicationContext.cacheDir, ComapeoPrefs.SENTRY_FGS_CACHE_DIR).absolutePath
+                // The main process's SDK reports ANRs for the whole package from exit history (API 30+).
+                options.isAnrEnabled = Build.VERSION.SDK_INT < Build.VERSION_CODES.R
                 options.environment = config.environment
                 options.release = config.release
                 options.sampleRate = config.sampleRate ?: 1.0
