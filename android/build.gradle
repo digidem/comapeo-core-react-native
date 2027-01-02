@@ -62,10 +62,13 @@ if (useManagedAndroidSdkVersions) {
         }
     }
     project.android {
-        compileSdkVersion safeExtGet("compileSdkVersion", 35)
+        compileSdkVersion safeExtGet("compileSdkVersion", 36)
+        // Use the app's NDK so a build needs only one, and so our code is
+        // compiled against the same libc++ the app ships.
+        ndkVersion safeExtGet("ndkVersion", "27.1.12297006")
         defaultConfig {
             minSdkVersion safeExtGet("minSdkVersion", 24)
-            targetSdkVersion safeExtGet("targetSdkVersion", 35)
+            targetSdkVersion safeExtGet("targetSdkVersion", 36)
         }
     }
 }
@@ -76,6 +79,7 @@ android {
         versionCode 1
         versionName "0.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        consumerProguardFiles 'consumer-rules.pro'
         externalNativeBuild {
             cmake {
                 cppFlags ''
@@ -142,7 +146,6 @@ android {
             useLegacyPackaging false
         }
     }
-    ndkVersion '27.0.12077973'
 }
 
 dependencies {
