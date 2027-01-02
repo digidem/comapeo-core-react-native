@@ -21,6 +21,7 @@ internal data class ExitRecord(
     val pssKb: Long,
     val rssKb: Long,
     val description: String?,
+    val selfKill: Boolean,
 )
 
 /**
@@ -114,12 +115,19 @@ internal class ExitReasonsCollector(
             if (record.reason == ApplicationExitInfo.REASON_SIGNALED) {
                 put(SentryTags.EXIT_SIGNAL, record.status.toString())
             }
-            put(SentryTags.EXIT_INTENTIONAL, ExitReasonTags.isIntentional(record.reason))
+            put(
+                SentryTags.EXIT_INTENTIONAL,
+                record.selfKill || ExitReasonTags.isIntentional(record.reason),
+            )
             put(
                 SentryTags.OEM_KILLER_SUSPECTED,
-                ExitReasonTags.isOemKillerSuspected(record.reason, record.importance, record.status),
+                !record.selfKill &&
+                    ExitReasonTags.isOemKillerSuspected(record.reason, record.importance, record.status),
             )
-            put(SentryTags.EXIT_SEVERITY, ExitReasonTags.severityFor(record.reason))
+            put(
+                SentryTags.EXIT_SEVERITY,
+                if (record.selfKill) "info" else ExitReasonTags.severityFor(record.reason),
+            )
             record.description?.let { put("description", it) }
             put("pss_kb", record.pssKb)
             put("rss_kb", record.rssKb)
@@ -254,9 +262,24 @@ internal class ExitReasonsCollector(
                         // exceed Sentry's payload limits and carry user-context
                         // strings on some vendors. `description` is a short label.
                         description = info.description,
+                        selfKill = info.processStateSummary.contentEquals(SELF_KILL_SUMMARY),
                     )
                 }
         }
+
+        /** Tags this process's exit record (API 30+) so the next start can tell
+         *  the FGS's own teardown kill from a kill by the system. */
+        fun markSelfKill(context: Context) {
+            if (Build.VERSION.SDK_INT < 30) return
+            try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                am.setProcessStateSummary(SELF_KILL_SUMMARY)
+            } catch (t: Throwable) {
+                Log.w(TAG, "setProcessStateSummary threw", t)
+            }
+        }
+
+        private val SELF_KILL_SUMMARY = "comapeo:self-kill".toByteArray()
 
         /** Coarse cohort axis for `backgrounded_for_ms` — pre-bucketed
          *  strings group cleanly in Explore aggregations. */

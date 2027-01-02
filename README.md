@@ -477,9 +477,15 @@ You cannot override the DSN, release, environment, sample rates,
 rejects them in the options. It does nothing if the user has turned
 diagnostics off or no DSN was configured.
 
-Nothing detects a separate `Sentry.init` call. If your app makes one, whichever
-runs last replaces the other's client, and you lose either your options or the
-module's scrubbing and fixed settings.
+`initSentry()` throws if your app has already called `Sentry.init`. A
+`Sentry.init` call made afterwards is not detected: it replaces the module's
+client, and you lose its scrubbing and fixed settings.
+
+On Android the module adds a filter to the native SDK's metrics in the app
+process when it sends its own: native metrics your own Kotlin or Java code
+emits there afterwards lose `device.model`, `os.version` and the other
+attributes listed under [Scrubbers](docs/SENTRY.md#scrubbers), and have
+`device.family` set to `Android`.
 
 ### The `/sentry` entry point
 

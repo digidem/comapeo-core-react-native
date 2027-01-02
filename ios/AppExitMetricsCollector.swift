@@ -82,8 +82,10 @@ enum AppExitDecoder {
     /// versions can add them) degrade to `unknown`, not a crash.
     static func causeClass(forBucket bucket: String) -> String {
         switch bucket {
-        case "memory_resource_limit", "memory_pressure", "cpu_resource_limit":
+        case "memory_resource_limit", "memory_pressure":
             return "memory"
+        case "cpu_resource_limit":
+            return "cpu"
         case "app_watchdog", "background_task_assertion_timeout":
             return "watchdog"
         case "bad_access", "illegal_instruction", "abnormal":

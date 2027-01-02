@@ -156,6 +156,8 @@ export function init({ Sentry: sdk, argv, envelopeToFrame: toFrame, storageDir }
     dsn: argv.sentryDsn,
     environment: argv.sentryEnvironment,
     release: argv.sentryRelease,
+    // Otherwise os.hostname() goes out as server_name / server.address.
+    includeServerName: false,
     sampleRate: numericArg(argv.sentrySampleRate),
     // The sync-session transaction is usage-tier, not debug-tier, so it must
     // sample even while the base rate is 0. Everything else keeps the

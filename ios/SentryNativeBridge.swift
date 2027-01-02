@@ -19,6 +19,9 @@ enum SpanStatus: String {
 /// `SentryFgsBridge.init` from `ComapeoCoreService.onCreate`. JS-side
 /// `Sentry.init` runs with `autoInitializeNativeSdk: false`.
 enum SentryNativeBridge {
+    // sentry-cocoa 9.27+ no longer gates SentrySDK.logger on options.enableLogs.
+    private static var logsEnabled = false
+
     /// Idempotent. Caller must pass non-nil config; skip the call when
     /// `loadFromMainBundle()` returns nil. Mirror of Android
     /// `SentryFgsBridge.init` — the iOS process IS the "FGS" since iOS
@@ -31,6 +34,7 @@ enum SentryNativeBridge {
         applicationUsageData: Bool = false
     ) {
         if SentrySDK.isEnabled { return }
+        logsEnabled = config.enableLogs == true
         let opts = Options()
         opts.dsn = config.dsn
         opts.environment = config.environment
@@ -38,11 +42,22 @@ enum SentryNativeBridge {
         opts.sampleRate = NSNumber(value: config.sampleRate ?? 1.0)
         opts.tracesSampleRate = NSNumber(value: config.tracesSampleRate ?? 0.0)
         opts.sendDefaultPii = false
+        opts.enableLogs = logsEnabled
         opts.beforeSend = { event in
             SentryScopeTier.trimEvent(event, applicationUsageData: applicationUsageData)
         }
         opts.beforeSendSpan = { span in
             SentryScopeTier.trimSpan(span, applicationUsageData: applicationUsageData)
+        }
+        // The SDK adds device.model and os.version after `countMetric`'s gate; this hook runs after that.
+        opts.beforeSendMetric = { metric in
+            var metric = metric
+            metric.attributes = SentryMetricScrub.removingForbiddenAttributes(metric.attributes)
+            let strings = metric.attributes.compactMapValues { content -> String? in
+                if case .string(let value) = content { return value }
+                return nil
+            }
+            return SentryMetricScrub.isForbiddenMetric(name: metric.name, attributes: strings) ? nil : metric
         }
         // initialScope runs once on init; same shape Android achieves
         // via `options.setTag(...)` in its `SentryAndroid.init` block.
@@ -76,12 +91,12 @@ enum SentryNativeBridge {
     }
 
     static func captureException(_ error: Error, tags: [String: String] = [:]) {
-        // Build an Event explicitly so per-call tags ride on the event,
-        // not on the (leaky) global scope — the scope/block capture
-        // overloads aren't reachable from Swift consumers.
-        let event = Event(error: error as NSError)
-        event.tags = mergedTags(tags)
-        SentrySDK.capture(event: event)
+        // `Event(error:)` never serialises the error; only `capture(error:)` builds the exception.
+        SentrySDK.capture(error: error) { scope in
+            for (key, value) in tags {
+                scope.setTag(value: value, key: key)
+            }
+        }
     }
 
     static func captureMessage(
@@ -134,13 +149,14 @@ enum SentryNativeBridge {
         SentrySDK.metrics.count(key: key, value: value, attributes: converted)
     }
 
-    /// Forward to Sentry's structured-log pipeline. The Cocoa SDK drops
-    /// the call silently when the host hasn't enabled logs at init.
+    /// Forward to Sentry's structured-log pipeline; no-op unless the
+    /// plugin's `enableLogs` was set at init.
     static func log(
         level: LogLevel,
         message: String,
         attributes: [String: Any] = [:]
     ) {
+        guard logsEnabled else { return }
         let attrs = attributes.compactMapValues { $0 }
         let logger = SentrySDK.logger
         switch level {

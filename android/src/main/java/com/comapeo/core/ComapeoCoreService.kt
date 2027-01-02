@@ -366,6 +366,7 @@ class ComapeoCoreService : Service() {
             // 2s flush — long enough to deliver under typical network, short enough
             // not to stall shutdown noticeably.
             SentryFgsBridge.flush(2_000)
+            ExitReasonsCollector.markSelfKill(applicationContext)
             Process.killProcess(Process.myPid())
         }
     }

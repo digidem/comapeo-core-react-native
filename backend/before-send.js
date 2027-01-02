@@ -29,10 +29,12 @@ const SCRUB_PATTERNS = [
   // compact `rootKey=abc,method=x` string survive. The leading `\w*` reaches
   // identifiers that only end in the marker (`cachedMasterKey` is a real
   // local in index.js); the trailing `\b` keeps `masterkeyboard` out.
-  /\b\w*(?:root|master)[_-]?key\b\s*["']?\s*[:=]\s*["']?[^\s,;&"']+/gi,
+  // A Buffer or typed array printed by util.inspect or JSON is redacted whole,
+  // and to the end of the string when its closer was cut off.
+  /\b\w*(?:root|master)[_-]?key\b\s*(?:["']\s*)?[:=]\s*["']?(?:<Buffer[^>]*>?|(?:\w*Array\(\d+\)\s*)?\[[^\]]*\]?|\{[^}]*\}?|[^\s,;&"']+)/gi,
   // `lon` is the field name @comapeo/schema observations actually use.
   // Optional quote so JSON-serialized coordinates (`"lat":-12.3`) match.
-  /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/gi,
+  /\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?/gi,
 ];
 
 /** Object keys whose value is a raw coordinate or one of the device keys —
@@ -62,7 +64,7 @@ const FORBIDDEN_METRIC_TAG_NAMES = new Set([
 
 /** @type {RegExp[]} */
 const FORBIDDEN_METRIC_VALUE_PATTERNS = [
-  /\b(?:latitude|longitude|lat|lng|lon)\b\s*["']?\s*[:=]\s*-?\d+(?:\.\d+)?/i,
+  /\b(?:latitude|longitude|lat|lng|lon)\b\s*(?:["']\s*)?[:=]\s*-?\d+(?:\.\d+)?/i,
 ];
 
 /** @param {string} input */

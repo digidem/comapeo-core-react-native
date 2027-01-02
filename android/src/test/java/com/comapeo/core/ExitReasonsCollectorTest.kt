@@ -41,7 +41,8 @@ class ExitReasonsCollectorTest {
         pssKb: Long = 120_000,
         rssKb: Long = 150_000,
         description: String? = null,
-    ) = ExitRecord(processName, reason, status, importance, timestampMs, pssKb, rssKb, description)
+        selfKill: Boolean = false,
+    ) = ExitRecord(processName, reason, status, importance, timestampMs, pssKb, rssKb, description, selfKill)
 
     private fun seedLastSeen(proc: String, value: Long = 0L) {
         anchors.writeLastSeenMs(proc, value)
@@ -222,6 +223,23 @@ class ExitReasonsCollectorTest {
                 ),
             ),
         ).single().attributes
+        assertEquals(true, attrs[SentryTags.EXIT_INTENTIONAL])
+        assertEquals("info", attrs[SentryTags.EXIT_SEVERITY])
+        assertEquals(false, attrs[SentryTags.OEM_KILLER_SUSPECTED])
+    }
+
+    @Test
+    fun ownTeardownKillIsIntentionalNotASystemKill() {
+        seedLastSeen(FGS)
+        // The record's defaults are what the OS writes for Process.killProcess:
+        // SIGKILL, and possibly still foreground-service importance.
+        val attrs = collectMetrics(
+            procKey = FGS,
+            processName = FGS_PROC_NAME,
+            records = listOf(record(processName = FGS_PROC_NAME, selfKill = true)),
+        ).single().attributes
+        assertEquals("signaled", attrs[SentryTags.EXIT_REASON])
+        assertEquals("9", attrs[SentryTags.EXIT_SIGNAL])
         assertEquals(true, attrs[SentryTags.EXIT_INTENTIONAL])
         assertEquals("info", attrs[SentryTags.EXIT_SEVERITY])
         assertEquals(false, attrs[SentryTags.OEM_KILLER_SUSPECTED])

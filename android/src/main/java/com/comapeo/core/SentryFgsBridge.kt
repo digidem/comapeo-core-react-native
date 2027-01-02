@@ -5,8 +5,6 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.Log
 import io.sentry.Breadcrumb
-import io.sentry.EventProcessor
-import io.sentry.Hint
 import io.sentry.IScope
 import io.sentry.ISpan
 import io.sentry.ITransaction
@@ -21,6 +19,7 @@ import io.sentry.SentryEvent
 import io.sentry.SentryLevel
 import io.sentry.SentryLogLevel
 import io.sentry.SentryNanotimeDate
+import io.sentry.SentryOptions
 import io.sentry.SpanStatus
 import io.sentry.TracesSamplingDecision
 import io.sentry.TransactionContext
@@ -28,7 +27,6 @@ import io.sentry.TransactionOptions
 import io.sentry.android.core.InternalSentrySdk
 import io.sentry.android.core.SentryAndroid
 import io.sentry.logger.SentryLogParameters
-import io.sentry.protocol.SentryTransaction
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.StringReader
@@ -54,7 +52,7 @@ object SentryFgsBridge {
     /** Idempotent. Caller must pass a non-null `SentryConfig`; skip the call
      *  entirely when `loadFromManifest` returns null. `userId` is the derived
      *  Sentry user.id (monthly or permanent hash — never the root ID).
-     *  `applicationUsageData` selects the scope tier (see TierScopeEventProcessor). */
+     *  `applicationUsageData` selects the scope tier (see SentryScopeTier). */
     @JvmStatic
     @JvmOverloads
     fun init(
@@ -93,19 +91,7 @@ object SentryFgsBridge {
                 // event.modules is skipped (sentry-java's setter is package-private).
                 config.moduleVersion?.let { options.setTag("comapeo.rn", it) }
                 config.moduleSha?.let { options.setTag("comapeo.rn.sha", it) }
-                // Normalise `device.family` to "Android". sentry-android's
-                // ContextUtils.getFamily() returns `Build.MODEL.split(" ")[0]`
-                // (so "Google" on a Pixel/emulator); the main-process events
-                // — captured via @sentry/react-native, which doesn't fetch a
-                // device.family from native — surface as "Android" in
-                // Sentry's UI via server-side derivation from `os.name`. Set
-                // it explicitly here so FGS-captured spans like
-                // `comapeo.boot` match the main-process value rather than
-                // splitting the dashboard.
-                options.addEventProcessor(NormalizeDeviceFamilyProcessor)
-                // After NormalizeDeviceFamilyProcessor so the trimmed device
-                // context keeps the normalised family value.
-                options.addEventProcessor(TierScopeEventProcessor(applicationUsageData))
+                installBeforeSendHooks(options, applicationUsageData)
             }
 
             // SentryOptions has no "set context at init" hook; ride a configureScope after init.
@@ -135,6 +121,20 @@ object SentryFgsBridge {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "SentryFgsBridge.init failed; continuing without FGS Sentry", t)
+        }
+    }
+
+    /** Hooks, not event processors: a processor added in the init callback
+     *  runs before sentry-android fills in device/os/app, so it trims nothing. */
+    internal fun installBeforeSendHooks(options: SentryOptions, applicationUsageData: Boolean) {
+        val tier = SentryScopeTier(applicationUsageData)
+        options.setBeforeSend { event, _ ->
+            NormalizeDeviceFamily.normalize(event)
+            tier.process(event)
+        }
+        options.setBeforeSendTransaction { transaction, _ ->
+            NormalizeDeviceFamily.normalize(transaction)
+            tier.process(transaction)
         }
     }
 
@@ -480,23 +480,12 @@ object SentryFgsBridge {
 }
 
 /**
- * Forces `device.family = "Android"` on every event sentry-android emits
- * from this process. See the comment at the addEventProcessor callsite in
- * [SentryFgsBridge.init] for the rationale (cross-process consistency
- * with the main-process @sentry/react-native value).
+ * Forces `device.family = "Android"`. sentry-android sets it to the first word
+ * of `Build.MODEL`, while main-process events (@sentry/react-native) show
+ * "Android", so leaving it would split dashboards by process.
  */
-internal object NormalizeDeviceFamilyProcessor : EventProcessor {
-    override fun process(event: SentryEvent, hint: Hint): SentryEvent? {
-        normalize(event)
-        return event
-    }
-
-    override fun process(transaction: SentryTransaction, hint: Hint): SentryTransaction? {
-        normalize(transaction)
-        return transaction
-    }
-
-    private fun normalize(event: SentryBaseEvent) {
+internal object NormalizeDeviceFamily {
+    fun normalize(event: SentryBaseEvent) {
         event.contexts.device?.family = "Android"
     }
 }

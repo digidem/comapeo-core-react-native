@@ -132,6 +132,10 @@ final class AppExitMetricsCollectorTests: XCTestCase {
         XCTAssertEqual(metric.attributes[SentryTags.exitSeverity] as? String, "error")
     }
 
+    func testCpuLimitExitIsClassedAsCpu() {
+        XCTAssertEqual(AppExitDecoder.causeClass(forBucket: "cpu_resource_limit"), "cpu")
+    }
+
     func testSameBucketInBothCohortsEmitsSeparately() {
         let metrics = AppExitDecoder.metrics(
             from: payload(

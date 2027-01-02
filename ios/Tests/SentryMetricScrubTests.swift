@@ -56,17 +56,24 @@ final class SentryMetricScrubTests: XCTestCase {
     }
 
     func testOrdinaryExitMetricAttributesPass() {
-        XCTAssertFalse(
-            SentryMetricScrub.isForbiddenMetric(
-                name: SentryNativeBridge.appExitMetricName,
-                attributes: [
-                    SentryTags.exitCohort: "current",
-                    SentryTags.exitBucket: "memory-pressure",
-                    SentryTags.exitIntentional: "false",
-                    SentryTags.exitCauseClass: "system",
-                    SentryTags.exitSeverity: "warning",
-                ]
+        let metrics = AppExitDecoder.metrics(
+            from: AppExitPayloadData(
+                windowStart: Date(timeIntervalSince1970: 1_700_000_000),
+                windowEnd: Date(timeIntervalSince1970: 1_700_086_400),
+                appVersion: "4",
+                osVersion: "iPhone OS 17.5 (21F79)",
+                foreground: ["normal_app_exit": 1, "app_watchdog": 1],
+                background: ["memory_pressure": 2, "cpu_resource_limit": 1]
             )
         )
+        XCTAssertEqual(metrics.count, 4)
+        for metric in metrics {
+            XCTAssertFalse(
+                SentryMetricScrub.isForbiddenMetric(
+                    name: SentryNativeBridge.appExitMetricName,
+                    attributes: metric.attributes
+                )
+            )
+        }
     }
 }

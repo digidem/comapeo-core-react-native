@@ -48,6 +48,18 @@ export const scrubStringCases = [
   { name: "util.inspect-quoted masterKey value redacted (logged message object)", input: `{ type: 'init', masterKey: '${MASTERKEY_PADDED}' }`, expect: "{ type: 'init', [redacted]' }" },
   { name: "master_key variant with quoted value redacted", input: `master_key: "${MASTERKEY_PADDED}"`, expect: "[redacted]\"" },
   { name: "hex-encoded masterKey value redacted", input: `masterKey=${MASTERKEY_HEX}`, expect: "[redacted]" },
+  // In-memory keys are Buffers / Uint8Arrays. Inputs are verbatim Node 24
+  // util.inspect, util.format("%o") and JSON.stringify output.
+  { name: "util.inspect Buffer rootKey redacted whole", input: "{\n  type: 'init',\n  rootKey: <Buffer 30 31 32 33 34 35 36 37 38 39 61 62 63 64 65 66>\n}", expect: "{\n  type: 'init',\n  [redacted]\n}" },
+  { name: "util.format %o Buffer rootKey redacted whole", input: "init frame { rootKey: <Buffer 30 31 32 33 34 35 36 37 38 39 61 62 63 64 65 66> }", expect: "init frame { [redacted] }" },
+  { name: "JSON Buffer rootKey redacted whole", input: '{"type":"init","rootKey":{"type":"Buffer","data":[48,49,50,51,52,53,54,55,56,57,97,98,99,100,101,102]}}', expect: '{"type":"init","[redacted]}' },
+  { name: "util.inspect Uint8Array masterKey redacted whole", input: "{ masterKey: Uint8Array(3) [ 1, 2, 3 ] }", expect: "{ [redacted] }" },
+  { name: "multi-line util.inspect Uint8Array masterKey redacted whole", input: "{\n  masterKey: Uint8Array(32) [\n    200, 201, 202, 203, 204, 205,\n    206, 207, 208, 209, 210, 211,\n    212, 213, 214, 215, 216, 217,\n    218, 219, 220, 221, 222, 223,\n    224, 225, 226, 227, 228, 229,\n    230, 231\n  ]\n}", expect: "{\n  [redacted]\n}" },
+  { name: "JSON Uint8Array masterKey redacted whole", input: '{"masterKey":{"0":200,"1":201,"2":202,"3":203},"method":"x"}', expect: '{"[redacted],"method":"x"}' },
+  // Cut before the closing `>`, `]` or `}` (a truncated log line): redacted to the end.
+  { name: "util.inspect Buffer rootKey cut before its closer redacted to the end", input: "{\n  type: 'init',\n  rootKey: <Buffer a1 a2 a3 a4 a5 a6 a7 a8", expect: "{\n  type: 'init',\n  [redacted]" },
+  { name: "util.inspect Uint8Array masterKey cut before its closer redacted to the end", input: "{ masterKey: Uint8Array(32) [ 200, 201, 202", expect: "{ [redacted]" },
+  { name: "JSON Buffer rootKey cut before its closer redacted to the end", input: '{"type":"init","rootKey":{"type":"Buffer","data":[161,162', expect: '{"type":"init","[redacted]' },
   // Identifiers that only END in the marker: `cachedMasterKey` is a real
   // local in backend/index.js, so a util.inspect'd scope or an error message
   // naming it is a plausible leak shape.

@@ -22,6 +22,7 @@ import {
   readSentryPreferencesAtLaunch,
 } from "./ComapeoCoreModule.js";
 import type { SentryDeviceTags } from "./sentry.js";
+import { sentryUp } from "./sentry-client.js";
 import { isForbiddenMetric } from "./sentry-scrub.js";
 
 type MetricAttributes = Record<string, string | number | boolean>;
@@ -55,33 +56,6 @@ function deviceTags(): { device_class: string; os_major: string } {
   };
 }
 
-function sentryUp(): boolean {
-  const isInitialized = (Sentry as unknown as { isInitialized?: () => boolean })
-    .isInitialized;
-  return typeof isInitialized !== "function" || isInitialized();
-}
-
-const metricsApi = (): {
-  distribution?: (
-    name: string,
-    value: number,
-    data?: { unit?: string; attributes?: MetricAttributes },
-  ) => void;
-  count?: (
-    name: string,
-    value: number,
-    data?: { attributes?: MetricAttributes },
-  ) => void;
-  gauge?: (
-    name: string,
-    value: number,
-    data?: { unit?: string; attributes?: MetricAttributes },
-  ) => void;
-} | null => {
-  const api = (Sentry as unknown as { metrics?: unknown }).metrics;
-  return (api as ReturnType<typeof metricsApi>) ?? null;
-};
-
 function withPlatform(attributes: MetricAttributes): MetricAttributes {
   return { platform: platformTag, ...attributes };
 }
@@ -96,14 +70,14 @@ function distribution(
   if (!sentryUp()) return;
   const attrs = withPlatform(attributes);
   if (isForbiddenMetric(name, attrs)) return;
-  metricsApi()?.distribution?.(name, value, { unit, attributes: attrs });
+  Sentry.metrics.distribution(name, value, { unit, attributes: attrs });
 }
 
 function count(name: string, attributes: MetricAttributes): void {
   if (!sentryUp()) return;
   const attrs = withPlatform(attributes);
   if (isForbiddenMetric(name, attrs)) return;
-  metricsApi()?.count?.(name, 1, { attributes: attrs });
+  Sentry.metrics.count(name, 1, { attributes: attrs });
 }
 
 function gauge(
@@ -115,7 +89,7 @@ function gauge(
   if (!sentryUp()) return;
   const attrs = withPlatform(attributes);
   if (isForbiddenMetric(name, attrs)) return;
-  metricsApi()?.gauge?.(name, value, { unit, attributes: attrs });
+  Sentry.metrics.gauge(name, value, { unit, attributes: attrs });
 }
 
 /**

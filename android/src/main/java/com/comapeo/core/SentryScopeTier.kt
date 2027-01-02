@@ -1,7 +1,5 @@
 package com.comapeo.core
 
-import io.sentry.EventProcessor
-import io.sentry.Hint
 import io.sentry.SentryBaseEvent
 import io.sentry.SentryEvent
 import io.sentry.SentryLevel
@@ -25,14 +23,14 @@ import io.sentry.protocol.SentryTransaction
  *
  * Error and fatal events are exempt: full device context is most valuable
  * exactly when something crashed, so they keep the SDK's complete device/os/app
- * scope. Only `culture` (locale + timezone), a fingerprint surface with no
- * debugging value, is still dropped from them at the diagnostic tier.
+ * scope, `device.id`, `device.timezone` and `device.locale` included. Only the
+ * `culture` context is still dropped from them at the diagnostic tier.
  */
-internal class TierScopeEventProcessor(
+internal class SentryScopeTier(
     private val applicationUsageData: Boolean,
-) : EventProcessor {
+) {
 
-    override fun process(event: SentryEvent, hint: Hint): SentryEvent {
+    fun process(event: SentryEvent): SentryEvent {
         if (isError(event)) {
             if (!applicationUsageData) event.contexts.remove("culture")
         } else {
@@ -41,7 +39,7 @@ internal class TierScopeEventProcessor(
         return event
     }
 
-    override fun process(transaction: SentryTransaction, hint: Hint): SentryTransaction {
+    fun process(transaction: SentryTransaction): SentryTransaction {
         trimContexts(transaction)
         if (!applicationUsageData && transaction.transaction == "comapeo.boot") {
             slimBootTransaction(transaction)

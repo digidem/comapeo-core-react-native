@@ -49,6 +49,8 @@ internal object SentryMetricEmit {
             // Silently drop a metric carrying a forbidden name/attribute — an
             // expected, innocuous gate that isn't worth a log line.
             if (SentryMetricScrub.isForbiddenMetric(name, merged)) return
+            // Here, not at init: @sentry/react-native starts the app-process SDK, and restarts it on a JS reload.
+            SentryMetricScrub.install(Sentry.getCurrentScopes().options)
             block(SentryMetricsParameters.create(merged))
         } catch (t: Throwable) {
             Log.w(TAG, "metric $name threw", t)
